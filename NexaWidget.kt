@@ -13,8 +13,8 @@ import android.widget.RemoteViews
 
 /**
  * Atalhos rápidos do Nexa: widget na tela inicial e tile nas
- * Configurações rápidas. Os dois só abrem a [MainActivity] com o extra
- * [MainActivity.EXTRA_LISTEN] = true, que faz o Nexa já começar ouvindo.
+ * Configurações rápidas. Os dois abrem só a faixa inferior
+ * ([NexaStripActivity]) já ouvindo — nunca o app inteiro.
  *
  * O layout do widget (res/layout/widget_nexa.xml), o info
  * (res/xml/widget_nexa_info.xml) e o ícone (res/drawable/ic_nexa.xml)
@@ -22,9 +22,9 @@ import android.widget.RemoteViews
  * no repositório.
  */
 
-/** Intent que abre o Nexa já ouvindo (compartilhada por widget e tile). */
+/** Intent que abre a faixa inferior já ouvindo (widget e tile). */
 internal fun nexaListenIntent(context: Context): Intent =
-    Intent(context, MainActivity::class.java).apply {
+    Intent(context, NexaStripActivity::class.java).apply {
         putExtra(MainActivity.EXTRA_LISTEN, true)
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_CLEAR_TOP or

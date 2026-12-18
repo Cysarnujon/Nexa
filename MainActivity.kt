@@ -58,10 +58,16 @@ import java.util.Locale
  * [TvRemoteClient], apps, contatos, alarme/timer, buscas, hora/data)
  * -> resposta na tela + voz (TTS pt-BR).
  *
- * Widget e tile de Configurações rápidas abrem esta Activity com o extra
- * [EXTRA_LISTEN] para já começar ouvindo (ver NexaWidget.kt).
+ * Esta classe também é a base compartilhada da faixa inferior
+ * ([NexaStripActivity]): reconhecimento de voz, parser, executor, TTS e
+ * TV vivem aqui uma única vez. A tela completa é para configurações,
+ * pareamento da TV, histórico e biblioteca; acordar externo (botão
+ * flutuante, segurar volume, widget e tile) abre só a faixa.
  */
-class MainActivity : AppCompatActivity() {
+open class MainActivity : AppCompatActivity() {
+
+    /** true somente na faixa inferior; muda UI e fechamento automático. */
+    protected open val stripMode: Boolean = false
 
     companion object {
         /** Extra booleano: abrir já ouvindo (widget/tile). */
@@ -99,24 +105,24 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_REPEAT_INTERVAL_MS = 140L
 
         // Identidade visual Nexa.
-        private val COLOR_BG = Color.parseColor("#0B1220")
-        private val COLOR_SURFACE = Color.parseColor("#16233C")
-        private val COLOR_SURFACE_ALT = Color.parseColor("#1E3050")
-        private val COLOR_ACCENT = Color.parseColor("#2DD4BF")
-        private val COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
-        private val COLOR_TEXT = Color.parseColor("#E8EEF7")
-        private val COLOR_MUTED = Color.parseColor("#9AA8BE")
-        private val COLOR_DANGER = Color.parseColor("#F87171")
-        private val COLOR_LISTENING = Color.parseColor("#F59E0B")
+        internal val COLOR_BG = Color.parseColor("#0B1220")
+        internal val COLOR_SURFACE = Color.parseColor("#16233C")
+        internal val COLOR_SURFACE_ALT = Color.parseColor("#1E3050")
+        internal val COLOR_ACCENT = Color.parseColor("#2DD4BF")
+        internal val COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
+        internal val COLOR_TEXT = Color.parseColor("#E8EEF7")
+        internal val COLOR_MUTED = Color.parseColor("#9AA8BE")
+        internal val COLOR_DANGER = Color.parseColor("#F87171")
+        internal val COLOR_LISTENING = Color.parseColor("#F59E0B")
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
 
     // ---- views -------------------------------------------------------------
-    private lateinit var micButton: Button
-    private lateinit var heardView: TextView
-    private lateinit var responseView: TextView
+    protected lateinit var micButton: Button
+    protected lateinit var heardView: TextView
+    protected lateinit var responseView: TextView
     private lateinit var typedInput: EditText
     private lateinit var tvStatusView: TextView
     private lateinit var tvConnectButton: Button
@@ -133,10 +139,8 @@ class MainActivity : AppCompatActivity() {
 
     // ---- voz ---------------------------------------------------------------
     private var speechRecognizer: SpeechRecognizer? = null
-    private var listening = false
+    protected var listening = false
     private var pendingListenAfterPermission = false
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
 
     // ---- conversa ----------------------------------------------------------
     private var lastHeard: String = ""
@@ -246,20 +250,22 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacksAndMessages(null)
         speechRecognizer?.destroy()
         speechRecognizer = null
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
+        // TTS é compartilhado (NexaSpeechOutput): a faixa pode sumir
+        // enquanto a resposta ainda está sendo falada.
         tvDiscovery?.stop()
         tvDiscovery = null
         tvClient.disconnect()
         super.onDestroy()
     }
 
-    /** Widget/tile mandam EXTRA_LISTEN=true: começa a ouvir (com permissão). */
-    private fun handleListenExtra(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) {
-            // Pequeno atraso para a tela/TTS assentarem antes de ouvir.
-            mainHandler.postDelayed({ startListening() }, 450)
+    /**
+     * EXTRA_LISTEN=true: começa a ouvir (com permissão). Mantido por
+     * compatibilidade; a faixa sempre começa ouvindo ao abrir.
+     */
+    protected open fun handleListenExtra(intent: Intent?) {
+        if (stripMode || intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) {
+            // Pequeno atraso para a janela/TTS assentarem antes de ouvir.
+            mainHandler.postDelayed({ startListening() }, 350)
         }
     }
 
@@ -267,16 +273,16 @@ class MainActivity : AppCompatActivity() {
     // UI programática
     // ========================================================================
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    protected fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun roundedBg(color: Int, radiusDp: Int): GradientDrawable =
+    protected fun roundedBg(color: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(color)
         }
 
-    private fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
+    protected fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
         TextView(this).apply {
             this.text = text
             textSize = sizeSp
@@ -289,7 +295,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(22), 0, dp(8))
         }
 
-    private fun actionButton(text: String, accent: Boolean = false): Button =
+    protected fun actionButton(text: String, accent: Boolean = false): Button =
         Button(this).apply {
             this.text = text
             isAllCaps = false
@@ -310,7 +316,7 @@ class MainActivity : AppCompatActivity() {
             isSingleLine = true
         }
 
-    private fun buildUi(): View {
+    protected open fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(COLOR_BG)
@@ -529,20 +535,9 @@ class MainActivity : AppCompatActivity() {
     // Voz: ouvir (SpeechRecognizer) e falar (TTS)
     // ========================================================================
 
-    private fun initTextToSpeech() {
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(Locale("pt", "BR"))
-                ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
-                    result != TextToSpeech.LANG_NOT_SUPPORTED
-            }
-        }
-    }
+    private fun initTextToSpeech() = NexaSpeechOutput.init(this)
 
-    private fun speak(text: String) {
-        if (!ttsReady) return
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nexa-resposta")
-    }
+    protected fun speak(text: String) = NexaSpeechOutput.speak(text)
 
     private fun initSpeechRecognizer() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -553,7 +548,7 @@ class MainActivity : AppCompatActivity() {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     setListeningUi(true)
-                    heardView.text = "Ouvindo… pode falar."
+                    showHeardText("Ouvindo… pode falar.")
                 }
 
                 override fun onBeginningOfSpeech() = Unit
@@ -582,9 +577,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     // Cancelamento pelo usuário não precisa de resposta falada.
                     if (error == SpeechRecognizer.ERROR_CLIENT) {
-                        heardView.text = message
+                        showHeardText(message)
+                        onSpeechCancelled()
                     } else {
                         respond(message, record = false)
+                        onSpeechError(message)
                     }
                 }
 
@@ -608,7 +605,7 @@ class MainActivity : AppCompatActivity() {
                         ?.firstOrNull()
                         ?.trim()
                         .orEmpty()
-                    if (partial.isNotEmpty()) heardView.text = "Você disse: “$partial”"
+                    if (partial.isNotEmpty()) showHeardText("Você disse: “$partial”")
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -618,13 +615,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun setListeningUi(isListening: Boolean) {
         listening = isListening
+        renderListeningState(isListening)
+    }
+
+    /** Gancho de UI: tela completa troca o botão grande; faixa pulsa. */
+    protected open fun renderListeningState(isListening: Boolean) {
+        if (!::micButton.isInitialized) return
         micButton.text = if (isListening) "👂\nOuvindo…" else "🎤\nFalar"
         (micButton.background as? GradientDrawable)?.setColor(
             if (isListening) COLOR_LISTENING else COLOR_ACCENT
         )
     }
 
-    private fun startListening() {
+    protected open fun showHeardText(text: String) {
+        if (::heardView.isInitialized) heardView.text = text
+    }
+
+    protected open fun onSpeechError(message: String) = Unit
+    protected open fun onSpeechCancelled() = Unit
+    protected open fun onMicrophonePermissionDenied() = Unit
+
+    protected fun hasSpeechRecognizer(): Boolean = speechRecognizer != null
+    protected fun hasMicrophonePermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    protected open fun startListening() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -634,14 +650,14 @@ class MainActivity : AppCompatActivity() {
         }
         val recognizer = speechRecognizer
         if (recognizer == null) {
-            respond(
-                "Este aparelho não tem reconhecimento de voz disponível. " +
-                    "Você pode digitar o comando no campo abaixo.",
-                record = false
-            )
+            val message = "Este aparelho não tem reconhecimento de voz disponível." +
+                if (stripMode) " Abra o Nexa para digitar o comando."
+                else " Você pode digitar o comando no campo abaixo."
+            respond(message, record = false)
+            onSpeechError(message)
             return
         }
-        tts?.stop()
+        NexaSpeechOutput.stop()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -658,11 +674,13 @@ class MainActivity : AppCompatActivity() {
             setListeningUi(true)
         } catch (e: Exception) {
             setListeningUi(false)
-            respond("Não consegui iniciar o microfone: ${e.message}", record = false)
+            val message = "Não consegui iniciar o microfone: ${e.message}"
+            respond(message, record = false)
+            onSpeechError(message)
         }
     }
 
-    private fun stopListening() {
+    protected fun stopListening() {
         speechRecognizer?.stopListening()
         setListeningUi(false)
     }
@@ -684,9 +702,11 @@ class MainActivity : AppCompatActivity() {
                     pendingListenAfterPermission = false
                     respond(
                         "Sem a permissão do microfone eu não consigo ouvir. " +
-                            "Você pode liberar nas configurações do app ou digitar o comando.",
+                            if (stripMode) "Toque em Abrir Nexa para liberar."
+                            else "Você pode liberar nas configurações do app ou digitar o comando.",
                         record = false
                     )
+                    onMicrophonePermissionDenied()
                 }
             }
             REQ_READ_CONTACTS -> {
@@ -732,8 +752,9 @@ class MainActivity : AppCompatActivity() {
         heard: String = lastHeard
     ) {
         runOnUiThread {
-            responseView.text = text
+            if (::responseView.isInitialized) responseView.text = text
             if (speakText != null) speak(speakText)
+            onResponseShown(text, speakText, record)
             if (record && heard.isNotBlank()) {
                 history.addFirst(heard to text)
                 while (history.size > MAX_HISTORY) history.removeLast()
@@ -742,7 +763,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Gancho da faixa: mostrar resposta curta e agendar o sumiço. */
+    protected open fun onResponseShown(text: String, speakText: String?, record: Boolean) = Unit
+
     private fun renderHistory() {
+        if (!::historyContainer.isInitialized) return
         historyContainer.removeAllViews()
         if (history.isEmpty()) {
             historyContainer.addView(label("Nenhum comando ainda.", 14f, COLOR_MUTED))
@@ -775,6 +800,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderUnknown() {
+        if (!::unknownContainer.isInitialized) return
         unknownContainer.removeAllViews()
         if (unknownPhrases.isEmpty()) {
             unknownContainer.addView(label("Nenhuma frase por enquanto. 🎉", 14f, COLOR_MUTED))
@@ -800,7 +826,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun executeCommand(raw: String) {
         lastHeard = raw
-        heardView.text = "Você disse: “$raw”"
+        showHeardText("Você disse: “$raw”")
         when (val command = CommandParser.parse(raw)) {
             is NexaCommand.TvPower, is NexaCommand.TvVolumeUp, is NexaCommand.TvVolumeDown,
             is NexaCommand.TvMute, is NexaCommand.TvVolumeSet, is NexaCommand.TvChannelUp,
@@ -1507,6 +1533,9 @@ class MainActivity : AppCompatActivity() {
     // ---- acessibilidade / notificações (fase seguinte) ---------------------
 
     private fun renderServiceStatus() {
+        if (!::accessibilityStatusView.isInitialized ||
+            !::notificationStatusView.isInitialized
+        ) return
         val accessibilityOn = NexaAccessibilityService.isEnabled(this)
         val notificationsOn = NexaNotificationService.isEnabled(this)
         accessibilityStatusView.text =
@@ -1600,8 +1629,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // Fala antes de agir: voltar/home/bloquear tiram o Nexa da frente
-        // e cortariam a voz no meio se agíssemos na hora.
+        // e cortariam a voz no meio se agíssemos na hora. Na faixa,
+        // voltar/captura/dividir precisam que ela saia ANTES da ação
+        // global, senão o "volta" fecha a faixa e a captura a fotografa:
+        // agenda pelo serviço de acessibilidade e fecha a faixa já.
         respond(spoken)
+        if (stripMode && (action == "back" || action == "screenshot" || action == "split_screen")) {
+            service.performDelayed(action, 850)
+            mainHandler.postDelayed({ finishStripAfterGlobalAction() }, 300)
+            return
+        }
         mainHandler.postDelayed({
             if (!service.perform(action)) {
                 respond(
@@ -1617,6 +1654,9 @@ class MainActivity : AppCompatActivity() {
             }
         }, 700)
     }
+
+    /** Gancho da faixa: fechar-se antes de voltar/capturar a tela. */
+    protected open fun finishStripAfterGlobalAction() = Unit
 
     private fun openAccessibilitySettingsQuietly() {
         try {
@@ -2216,8 +2256,13 @@ class MainActivity : AppCompatActivity() {
         }
         if (!isTvPaired()) {
             respond(
-                "Você ainda não pareou uma TV. Na seção “TV Philips / Android TV” " +
-                    "aqui da tela, toque em “Buscar TVs na rede” e pareie a sua TV primeiro."
+                if (stripMode) {
+                    "Você ainda não pareou uma TV. Abra o Nexa e pareie na " +
+                        "seção “TV Philips / Android TV” primeiro."
+                } else {
+                    "Você ainda não pareou uma TV. Na seção “TV Philips / Android TV” " +
+                        "aqui da tela, toque em “Buscar TVs na rede” e pareie a sua TV primeiro."
+                }
             )
             return
         }
@@ -2358,5 +2403,51 @@ class MainActivity : AppCompatActivity() {
             "Continuando na TV."
         }
         else -> "Esse comando não é da TV."
+    }
+}
+
+/**
+ * TTS compartilhado por tela completa e faixa inferior, com contexto do
+ * aplicativo: a faixa pode fechar enquanto a resposta ainda é falada.
+ * Se a voz ainda estiver inicializando, guarda a última frase e fala
+ * assim que ficar pronta (antes, resposta rápida podia ficar muda).
+ */
+internal object NexaSpeechOutput {
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var pending: String? = null
+
+    @Synchronized
+    fun init(context: Context) {
+        if (tts != null) return
+        val appContext = context.applicationContext
+        tts = TextToSpeech(appContext) { status ->
+            synchronized(this) {
+                if (status == TextToSpeech.SUCCESS) {
+                    val result = tts?.setLanguage(Locale("pt", "BR"))
+                    ready = result != TextToSpeech.LANG_MISSING_DATA &&
+                        result != TextToSpeech.LANG_NOT_SUPPORTED
+                    if (ready) {
+                        pending?.let { speakLocked(it) }
+                        pending = null
+                    }
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun speak(text: String) {
+        if (ready) speakLocked(text) else pending = text
+    }
+
+    private fun speakLocked(text: String) {
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nexa-resposta")
+    }
+
+    @Synchronized
+    fun stop() {
+        pending = null
+        tts?.stop()
     }
 }

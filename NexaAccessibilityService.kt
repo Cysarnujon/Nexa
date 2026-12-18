@@ -199,7 +199,7 @@ class NexaAccessibilityService : AccessibilityService() {
                 }
                 manager.createNotificationChannel(channel)
             }
-            val openIntent = Intent(context, MainActivity::class.java).apply {
+            val openIntent = Intent(context, NexaStripActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -472,10 +472,11 @@ class NexaAccessibilityService : AccessibilityService() {
     /**
      * Abertura em camadas:
      * 1. Activity trampolim transparente ([NexaWakeActivity]), que abre a
-     *    MainActivity já ouvindo e se fecha. Serviço de acessibilidade +
+     *    faixa inferior ([NexaStripActivity]) já ouvindo e se fecha.
+     *    Serviço de acessibilidade +
      *    trampolim passa em aparelhos que barram startActivity direto do
      *    serviço (ColorOS/realme costuma barrar).
-     * 2. Se em ~1 s a MainActivity não estiver em primeiro plano,
+     * 2. Se em ~1 s a faixa não estiver em primeiro plano,
      *    notificação de alta prioridade com full-screen intent: com a tela
      *    desbloqueada vira aviso tocável no topo; bloqueada, pode abrir
      *    direto (Android 14+ pode exigir permissão de tela cheia, aí
@@ -542,11 +543,22 @@ class NexaAccessibilityService : AccessibilityService() {
             false
         }
     }
+
+    /**
+     * Agenda uma ação global para depois que a faixa inferior fechar.
+     * Usado em "volta" e "captura a tela": com a faixa por cima, o
+     * voltar fecharia a faixa (não o app anterior) e a captura
+     * fotografaria a faixa. O atraso roda no serviço, que continua
+     * vivo depois que a faixa fecha.
+     */
+    fun performDelayed(action: String, delayMs: Long) {
+        mainHandler.postDelayed({ perform(action) }, delayMs)
+    }
 }
 
 /**
  * Activity trampolim transparente: o serviço de acessibilidade abre esta
- * telinha invisível, que abre a MainActivity já ouvindo e se fecha na
+ * telinha invisível, que abre a faixa inferior já ouvindo e se fecha na
  * hora. Declarada no manifest gerado pelo workflow (tema translúcido,
  * sem aparecer nos recentes). Fica neste arquivo para não mudar a lista
  * de arquivos copiados pelo workflow.
@@ -573,7 +585,7 @@ class NexaWakeActivity : Activity() {
             NexaAccessibilityService.vibrateDouble(this)
         }
         try {
-            val intent = Intent(this, MainActivity::class.java).apply {
+            val intent = Intent(this, NexaStripActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -586,7 +598,7 @@ class NexaWakeActivity : Activity() {
             NexaAccessibilityService.logDiag(
                 this,
                 NexaAccessibilityService.KEY_DIAG_LAST_WAKE_RESULT,
-                "trampolim abriu a tela principal, conferindo…"
+                "trampolim abriu a faixa inferior, conferindo…"
             )
         } catch (e: Exception) {
             NexaAccessibilityService.logDiag(
@@ -595,7 +607,7 @@ class NexaWakeActivity : Activity() {
                 "trampolim falhou (${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
             )
         }
-        // Mesma conferência do segurar-volume: se a tela principal não
+        // Mesma conferência do segurar-volume: se a faixa não
         // vier para a frente, posta a notificação tocável de reserva.
         val appContext = applicationContext
         Handler(Looper.getMainLooper()).postDelayed(

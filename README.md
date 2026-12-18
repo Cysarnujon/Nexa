@@ -6,14 +6,21 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v3 — acessibilidade e notificações)
+## Estado (v4 — faixa inferior, acessibilidade e notificações)
 
 - ✅ Tela única com botão grande de microfone (reconhecimento de voz
   pt-BR do Android), campo para digitar comando, histórico dos últimos
   20 comandos e lista persistida de **frases não entendidas** (para
   ensinar o Nexa depois; dá para limpar na tela).
+- ✅ **Faixa inferior**: botão flutuante de acessibilidade, segurar
+  volume, widget e tile abrem só uma faixa fina na parte inferior da
+  tela, por cima do aplicativo atual — ouve, mostra o que entendeu e a
+  resposta, executa e some sozinha, voltando ao aplicativo anterior.
+  O app inteiro só abre pelo ícone na gaveta (configurações, TV,
+  histórico e biblioteca). X e toque fora fecham a faixa; em erro,
+  tocar no microfone tenta de novo.
 - ✅ Widget na tela inicial e tile nas Configurações rápidas: tocar
-  abre o Nexa **já ouvindo**.
+  abre a faixa **já ouvindo**.
 - ✅ Controle de TV Android TV/Google TV (protocolo Android TV Remote
   v2, o mesmo do Teclado Barra Pro): descoberta na rede, pareamento com
   código de 6 caracteres, reconexão automática ao abrir o app e
@@ -26,7 +33,7 @@ Responde na tela e em voz (TTS em pt-BR).
   informações do aparelho e sensores.
 - ✅ **Acessibilidade opcional** (ligada uma vez na tela do Android):
   segurar volume + ou − por ~600 ms, com a tela ligada e em qualquer
-  aplicativo, acorda o Nexa já ouvindo (toque curto continua ajustando
+  aplicativo, abre a faixa inferior já ouvindo (toque curto continua ajustando
   o volume). Comandos novos: "volta", "tela inicial", "aplicativos
   recentes", "abre as notificações", "configurações rápidas", "captura
   a tela", "bloqueia a tela", "divide a tela". O Nexa **não lê o
@@ -47,7 +54,8 @@ Arquivos na raiz do repositório:
 
 | Arquivo | O que é |
 | --- | --- |
-| `MainActivity.kt` | Tela, voz (ouvir/falar), executor de comandos, seção da TV |
+| `MainActivity.kt` | Tela completa + motor compartilhado: voz, executor de comandos, TV |
+| `NexaStripActivity.kt` | Faixa inferior que flutua sobre o app atual ao acordar externo |
 | `CommandParser.kt` | Interpreta a frase em pt-BR e vira um comando |
 | `TvProtocol.kt` / `TvClient.kt` | Protocolo e cliente da TV (reaproveitados do Teclado Barra Pro) |
 | `NexaWidget.kt` | Widget + tile de Configurações rápidas |
@@ -77,7 +85,9 @@ O APK é gerado pelo **GitHub Actions** — não precisa de Android Studio:
 A integração que faz push pode não ter permissão para criar arquivos em
 `.github/workflows/` (o GitHub exige o escopo `workflow` no token).
 Nesse caso, crie o arquivo uma vez na mão — depois disso os pushes
-normais funcionam:
+normais funcionam. O arquivo mantém **sempre o mesmo nome** no
+repositório: quando ele mudar, cole o conteúdo completo por cima do
+existente, sem apagar nem renomear.
 
 1. No GitHub, abra o repositório do Nexa e clique em **Add file →
    Create new file**.
@@ -123,7 +133,7 @@ normais funcionam:
 
 **Com acessibilidade / notificações ligadas** (veja abaixo):
 
-- Segurar volume + ou − (~600 ms, tela ligada) — acorda o Nexa ouvindo
+- Segurar volume + ou − (~600 ms, tela ligada) — abre a faixa ouvindo
 - "volta", "tela inicial", "aplicativos recentes"
 - "abre as notificações", "configurações rápidas"
 - "captura a tela" / "tira print", "bloqueia a tela", "divide a tela"
@@ -152,7 +162,7 @@ desligado, o Nexa fala o motivo e abre a tela para ligar.
 
 **Botão flutuante:** se o atalho de acessibilidade do Nexa estiver
 ligado nas configurações do Android, o botão flutuante (microfone) que
-aparece na tela também acorda o Nexa já ouvindo ao tocar — mesmo caminho
+aparece na tela também abre a faixa inferior já ouvindo ao tocar — mesmo caminho
 do segurar volume. Uma bolha flutuante própria (overlay "exibir sobre
 outros apps") ficou como opção futura: o botão do sistema já cumpre o
 papel sem mais uma permissão especial.
@@ -196,7 +206,7 @@ Nexa avisa e sugere aumentar/diminuir.
 | Microfone (`RECORD_AUDIO`) | Ouvir os comandos de voz (pedida ao tocar em Falar) |
 | Contatos (`READ_CONTACTS`) | Achar o número no "liga para \<nome\>" (pedida só nesse comando) |
 | Internet / estado da rede e do Wi-Fi / multicast | Descobrir, parear e controlar a TV na rede local |
-| Acessibilidade (opcional, ligada na tela do sistema) | Segurar volume acorda o Nexa; voltar/home/recentes/painel/captura/bloquear/dividir tela. Não lê a tela |
+| Acessibilidade (opcional, ligada na tela do sistema) | Segurar volume/botão flutuante abre a faixa; voltar/home/recentes/painel/captura/bloquear/dividir tela. Não lê a tela |
 | Acesso a notificações (opcional, ligado na tela do sistema) | Ler/limpar/abrir notificações por voz, sem gravar nada |
 
 Nada sai do aparelho além do reconhecimento de voz do próprio Android
