@@ -43,6 +43,7 @@ jobs:
           mkdir -p app/src/test/java/com/nexus/nexa
 
           cp MainActivity.kt app/src/main/java/com/nexus/nexa/MainActivity.kt
+          cp NexaStripActivity.kt app/src/main/java/com/nexus/nexa/NexaStripActivity.kt
           cp CommandParser.kt app/src/main/java/com/nexus/nexa/CommandParser.kt
           cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
           cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
@@ -114,6 +115,23 @@ jobs:
           <resources>
               <color name="nexa_bg">#0B1220</color>
               <color name="nexa_accent">#2DD4BF</color>
+          </resources>
+          EOF
+
+          # Tema da faixa inferior: janela translúcida sem fundo nem
+          # escurecimento, para flutuar sobre o aplicativo atual.
+          # Precisa descender de AppCompat (a faixa herda da tela
+          # principal); Theme.Translucent do Android quebra o AppCompat.
+          cat << 'EOF' > app/src/main/res/values/themes.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.Nexa.Strip" parent="Theme.AppCompat.NoActionBar">
+                  <item name="android:windowIsTranslucent">true</item>
+                  <item name="android:windowBackground">@android:color/transparent</item>
+                  <item name="android:windowNoTitle">true</item>
+                  <item name="android:windowDisablePreview">true</item>
+                  <item name="android:backgroundDimEnabled">false</item>
+              </style>
           </resources>
           EOF
 
@@ -332,14 +350,24 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
-                  <!-- Trampolim transparente do segurar-volume: abre a tela
-                       principal já ouvindo e se fecha na hora -->
+                  <!-- Trampolim transparente do segurar-volume: abre a
+                       faixa inferior já ouvindo e se fecha na hora -->
                   <activity
                       android:name=".NexaWakeActivity"
                       android:exported="false"
                       android:excludeFromRecents="true"
                       android:noHistory="true"
                       android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+                  <!-- Faixa inferior: acordar externo (botão flutuante,
+                       segurar volume, widget, tile) abre só esta faixa
+                       fina sobre o aplicativo atual, nunca o app inteiro -->
+                  <activity
+                      android:name=".NexaStripActivity"
+                      android:exported="false"
+                      android:excludeFromRecents="true"
+                      android:noHistory="true"
+                      android:launchMode="singleTop"
+                      android:theme="@style/Theme.Nexa.Strip" />
                   <receiver
                       android:name=".NexaWidget"
                       android:exported="true"
@@ -390,103 +418,3 @@ jobs:
               </application>
           </manifest>
           EOF
-
-      - name: Gerar ícones PNG do launcher (fallback pré-Android 8)
-        run: |
-          set -euo pipefail
-          python3 << 'PYEOF'
-          import math, os, struct, zlib
-
-          # Mesmo desenho do vetor ic_nexa.xml, rasterizado em Python puro
-          # (sem binários no repositório). Coordenadas num espaço 108x108.
-          BG = (11, 18, 32, 255)
-          ACCENT = (45, 212, 191, 255)
-          WHITE = (255, 255, 255, 255)
-          TRANSPARENT = (0, 0, 0, 0)
-
-          def pixel(x, y):
-              # Quadrado arredondado de fundo.
-              cx = min(max(x, 24.0), 84.0)
-              cy = min(max(y, 24.0), 84.0)
-              if math.hypot(x - cx, y - cy) > 24.0:
-                  return TRANSPARENT
-              color = BG
-              if math.hypot(x - 54.0, y - 54.0) <= 32.0:
-                  color = ACCENT
-              # Cápsula do microfone.
-              if (47.0 <= x <= 61.0 and 39.0 <= y <= 51.0) or \
-                 math.hypot(x - 54.0, y - 39.0) <= 7.0 or \
-                 math.hypot(x - 54.0, y - 51.0) <= 7.0:
-                  color = WHITE
-              # Arco de suporte, haste e base.
-              if y >= 52.0 and abs(math.hypot(x - 54.0, y - 52.0) - 14.0) <= 2.0:
-                  color = WHITE
-              if abs(x - 54.0) <= 2.0 and 66.0 <= y <= 74.0:
-                  color = WHITE
-              if abs(x - 54.0) <= 10.0 and abs(y - 76.0) <= 2.0:
-                  color = WHITE
-              return color
-
-          def render(size):
-              rows = []
-              for j in range(size):
-                  row = bytearray()
-                  for i in range(size):
-                      # Supersampling 2x2 para bordas suaves.
-                      acc = [0, 0, 0, 0]
-                      for dy in (0.25, 0.75):
-                          for dx in (0.25, 0.75):
-                              c = pixel((i + dx) * 108.0 / size, (j + dy) * 108.0 / size)
-                              for k in range(4):
-                                  acc[k] += c[k]
-                      row += bytes(v // 4 for v in acc)
-                  rows.append(b"\x00" + bytes(row))
-              return b"".join(rows)
-
-          def chunk(tag, data):
-              return (struct.pack(">I", len(data)) + tag + data +
-                      struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
-
-          def write_png(path, size):
-              ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-              png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
-                     chunk(b"IDAT", zlib.compress(render(size), 9)) +
-                     chunk(b"IEND", b""))
-              with open(path, "wb") as f:
-                  f.write(png)
-
-          for folder, size in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72),
-                               ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144),
-                               ("mipmap-xxxhdpi", 192)]:
-              os.makedirs("app/src/main/res/" + folder, exist_ok=True)
-              write_png("app/src/main/res/" + folder + "/ic_launcher.png", size)
-              write_png("app/src/main/res/" + folder + "/ic_launcher_round.png", size)
-          print("Ícones PNG gerados.")
-          PYEOF
-
-      - name: Executar testes unitários
-        run: ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon --stacktrace
-
-      - name: Compilar APK Release (com novas tentativas para falhas temporárias do Maven)
-        shell: bash
-        run: |
-          set -o pipefail
-          for attempt in 1 2 3; do
-            echo "Tentativa ${attempt}/3 de compilação"
-            if ./gradle-8.9/bin/gradle assembleRelease --no-daemon --stacktrace; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              wait_seconds=$((attempt * 30))
-              echo "Compilação falhou. Aguardando ${wait_seconds}s antes de tentar novamente (ex.: limite HTTP 429 do Maven Central)."
-              sleep "$wait_seconds"
-            fi
-          done
-          echo "Falha após 3 tentativas de compilação."
-          exit 1
-
-      - name: Disponibilizar APK Release para Download
-        uses: actions/upload-artifact@v4
-        with:
-          name: nexa-release
-          path: app/build/outputs/apk/release/app-release.apk
