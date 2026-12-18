@@ -84,7 +84,7 @@ class NexaAccessibilityService : AccessibilityService() {
         const val KEY_MAIN_FOREGROUND = "diag_main_foreground"
         const val KEY_MAIN_RESUMED_AT = "diag_main_resumed_at"
 
-        private const val WAKE_CHANNEL_ID = "nexa_acordar"
+        private const val WAKE_CHANNEL_ID = "nexa_acordar_silencioso"
         private const val WAKE_NOTIFICATION_ID = 4201
         private const val VERIFY_FOREGROUND_MS = 1000L
 
@@ -204,7 +204,11 @@ class NexaAccessibilityService : AccessibilityService() {
                     "Acordar o Nexa",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Aviso para falar com o Nexa ao segurar o volume"
+                    description = "Reserva silenciosa para falar com o Nexa " +
+                        "ao segurar o volume"
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -234,6 +238,7 @@ class NexaAccessibilityService : AccessibilityService() {
                 .setContentText("Toque para falar com o Nexa")
                 .setCategory(Notification.CATEGORY_CALL)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setDefaults(0)
                 .setContentIntent(pendingIntent)
                 .setFullScreenIntent(pendingIntent, true)
                 .setAutoCancel(true)
@@ -772,12 +777,52 @@ class NexaAccessibilityService : AccessibilityService() {
      *    direto (Android 14+ pode exigir permissão de tela cheia, aí
      *    continua tocável). Nunca fica sem caminho.
      */
+    /**
+     * Palavra-chave detectada: abre a faixa já ouvindo a partir DESTE
+     * serviço. Serviço de acessibilidade é ligado pelo sistema e tem
+     * isenção da barreira de abertura em segundo plano — é o caminho
+     * principal para "Nexa" abrir sem tocar em notificação. Quem
+     * confere se a faixa veio e cai para as próximas camadas é o
+     * serviço da palavra-chave, por isso aqui não há notificação de
+     * reserva própria. Retorna false se o sistema recusar na hora.
+     */
+    internal fun wakeStripListening(origin: String, attemptAt: Long): Boolean {
+        logDiag(this, KEY_DIAG_LAST_WAKE_AT, attemptAt)
+        return try {
+            val trampoline = Intent(this, NexaWakeActivity::class.java).apply {
+                putExtra(NexaWakeActivity.EXTRA_ORIGIN, origin)
+                putExtra(NexaWakeActivity.EXTRA_ATTEMPT_AT, attemptAt)
+                putExtra(NexaWakeActivity.EXTRA_SUPPRESS_FALLBACK, true)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+            }
+            startActivity(trampoline)
+            logDiag(
+                this, KEY_DIAG_LAST_WAKE_RESULT,
+                "palavra-chave: acessibilidade disparou o trampolim, conferindo…"
+            )
+            true
+        } catch (e: Exception) {
+            logDiag(
+                this, KEY_DIAG_LAST_WAKE_RESULT,
+                "palavra-chave: trampolim recusado " +
+                    "(${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
+            )
+            false
+        }
+    }
+
     private fun wakeNexa(origin: String) {
         val attemptAt = System.currentTimeMillis()
         logDiag(this, KEY_DIAG_LAST_WAKE_AT, attemptAt)
         try {
             val trampoline = Intent(this, NexaWakeActivity::class.java).apply {
                 putExtra(NexaWakeActivity.EXTRA_ORIGIN, origin)
+                putExtra(NexaWakeActivity.EXTRA_ATTEMPT_AT, attemptAt)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -856,14 +901,30 @@ class NexaAccessibilityService : AccessibilityService() {
 class NexaWakeActivity : Activity() {
 
     companion object {
-        /** "volume" quando vem do segurar-volume; ausente = botão flutuante. */
+        /**
+         * "volume" = segurar-volume, "palavra-chave" = detector local
+         * ouviu "Nexa"; ausente = botão flutuante de acessibilidade.
+         */
         const val EXTRA_ORIGIN = "com.nexus.nexa.EXTRA_ORIGEM_ACORDAR"
+
+        /** Horário do disparo original (conferência de primeiro plano). */
+        const val EXTRA_ATTEMPT_AT = "com.nexus.nexa.EXTRA_TENTATIVA_EM"
+
+        /**
+         * true = quem chamou confere e tenta as próximas camadas de
+         * abertura; o trampolim não posta notificação por conta própria.
+         */
+        const val EXTRA_SUPPRESS_FALLBACK = "com.nexus.nexa.EXTRA_SEM_RESERVA"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val attemptAt = System.currentTimeMillis()
-        val fromButton = intent?.getStringExtra(EXTRA_ORIGIN) != "volume"
+        val attemptAt = intent?.getLongExtra(EXTRA_ATTEMPT_AT, 0L)
+            ?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val origin = intent?.getStringExtra(EXTRA_ORIGIN)
+        val fromButton = origin != "volume" && origin != "palavra-chave"
+        val suppressFallback =
+            intent?.getBooleanExtra(EXTRA_SUPPRESS_FALLBACK, false) == true
         if (fromButton) {
             // Toque no botão flutuante de acessibilidade do sistema.
             NexaAccessibilityService.logDiag(
@@ -897,13 +958,17 @@ class NexaWakeActivity : Activity() {
                 "trampolim falhou (${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
             )
         }
-        // Mesma conferência do segurar-volume: se a faixa não
-        // vier para a frente, posta a notificação tocável de reserva.
-        val appContext = applicationContext
-        Handler(Looper.getMainLooper()).postDelayed(
-            { NexaAccessibilityService.verifyForegroundOrNotify(appContext, attemptAt) },
-            1000L
-        )
+        // Mesma conferência do segurar-volume: se a faixa não vier
+        // para a frente, posta a notificação tocável de reserva —
+        // exceto quando quem chamou (palavra-chave) já está tentando
+        // as camadas seguintes e postaria aviso duplicado.
+        if (!suppressFallback) {
+            val appContext = applicationContext
+            Handler(Looper.getMainLooper()).postDelayed(
+                { NexaAccessibilityService.verifyForegroundOrNotify(appContext, attemptAt) },
+                1000L
+            )
+        }
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)

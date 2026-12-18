@@ -163,6 +163,8 @@ open class MainActivity : AppCompatActivity() {
     private var suggestionsContainer: LinearLayout? = null
     private var smartHomeContainer: LinearLayout? = null
     private var wakeWordStatusView: TextView? = null
+    // Estados ✅/⚪ das concessões para abrir a faixa sem toque.
+    private val wakeGrantStateViews = mutableMapOf<String, TextView>()
     private var schedulesContainer: LinearLayout? = null
 
     // ---- voz ---------------------------------------------------------------
@@ -320,8 +322,10 @@ open class MainActivity : AppCompatActivity() {
             this, NexaAccessibilityService.KEY_MAIN_RESUMED_AT, System.currentTimeMillis()
         )
         // Estado dos serviços relido ao voltar das telas do sistema
-        // (acessibilidade / acesso a notificações).
+        // (acessibilidade / acesso a notificações / concessões da
+        // palavra-chave para abrir a faixa sem toque).
         if (::accessibilityStatusView.isInitialized) renderServiceStatus()
+        if (wakeWordStatusView != null) renderWakeWordStatus()
         // Voltou da tela de alarmes exatos: reagenda com a permissão nova.
         if (::prefs.isInitialized) {
             NexaRoutineScheduler.scheduleAll(this)
@@ -979,12 +983,15 @@ open class MainActivity : AppCompatActivity() {
             "🎙️ Palavra de ativação “Nexa”", 17f, COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(20), 0, dp(6)) })
         accessCard.addView(label(
-            "Ligada, um detector local e offline (sherpa-onnx, dentro " +
-                "do próprio APK) escuta o tempo todo e acorda ao ouvir " +
-                "“Nexa”, “ei Nexa” ou “ok Nexa” — sem tocar no celular e " +
-                "sem mandar áudio para a nuvem nesta etapa. Ele só pega " +
-                "a palavra: a faixa abre já ouvindo o comando, então em " +
-                "“Nexa, liga a TV” fale a palavra e em seguida o comando. " +
+            "É o único caminho de ativação por palavra: um detector " +
+                "local e offline (sherpa-onnx, dentro do próprio APK), " +
+                "sem loop do reconhecedor do Android e sem segundo " +
+                "interruptor. Ligado, ele escuta o tempo todo e acorda " +
+                "ao ouvir “Nexa”, “ei Nexa” ou “ok Nexa” — sem tocar no " +
+                "celular e sem mandar áudio para a nuvem nesta etapa. " +
+                "Ele só pega a palavra: a faixa abre já ouvindo o " +
+                "comando, então em “Nexa, liga a TV” fale a palavra e " +
+                "em seguida o comando. " +
                 "Aviso honesto: o modelo é de fonemas em inglês, então " +
                 "pode falhar com sotaque/pronúncia ou acordar sem querer " +
                 "(ajuste a sensibilidade abaixo); microfone + CPU " +
@@ -1066,6 +1073,60 @@ open class MainActivity : AppCompatActivity() {
         }
         renderSensitivityButtons()
         accessCard.addView(sensitivityRow)
+
+        // Concessões de uma vez para a faixa abrir SOZINHA já ouvindo.
+        // Sem elas o Android/fabricante barra a abertura em segundo
+        // plano e sobra só notificação para tocar — que não é o
+        // comportamento esperado. Caminho principal: acessibilidade
+        // OU aparecer sobre outros apps; o resto ajuda/completa.
+        accessCard.addView(label(
+            "Para abrir sem tocar em nada", 14f, COLOR_TEXT, bold = true
+        ).apply { setPadding(0, dp(16), 0, dp(4)) })
+        accessCard.addView(label(
+            "Ligue uma vez nas telas do Android. Para a faixa abrir " +
+                "sozinha já ouvindo, basta UM dos dois primeiros: " +
+                "acessibilidade ligada ou “aparecer sobre outros apps”. " +
+                "Tela cheia ajuda com o celular bloqueado, notificações " +
+                "são a reserva silenciosa e bateria sem restrição evita " +
+                "o Android matar a escuta.",
+            13f, COLOR_MUTED
+        ))
+        fun grantRow(key: String, title: String, buttonText: String, open: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            row.addView(
+                label(title, 14f, COLOR_TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            val state = label("", 14f, COLOR_MUTED).apply {
+                setPadding(dp(8), 0, dp(8), 0)
+            }
+            wakeGrantStateViews[key] = state
+            row.addView(state)
+            row.addView(actionButton(buttonText).apply {
+                setOnClickListener { open() }
+            })
+            accessCard.addView(row)
+        }
+        grantRow("acessibilidade", "Acessibilidade do Nexa", "Ligar") {
+            openAccessibilitySettings()
+        }
+        grantRow("sobreposicao", "Aparecer sobre outros apps", "Permitir") {
+            openOverlaySettings()
+        }
+        grantRow("tela_cheia", "Notificações em tela cheia", "Permitir") {
+            openFullScreenIntentSettings()
+        }
+        grantRow("notificacoes", "Notificações do Nexa", "Permitir") {
+            openAppNotificationSettings()
+        }
+        grantRow("bateria", "Bateria sem restrição", "Permitir") {
+            openBatteryOptimizationSettings()
+        }
+
         wakeWordStatusView = label("", 13f, COLOR_MUTED).apply {
             setPadding(0, dp(8), 0, 0)
         }
@@ -1774,7 +1835,26 @@ open class MainActivity : AppCompatActivity() {
 
     // ---- palavra de ativação "Nexa" -------------------------------------------
 
+    /** Atualiza ✅/⚪ das concessões para abrir a faixa sem toque. */
+    private fun renderWakeOpenGrants() {
+        if (wakeGrantStateViews.isEmpty()) return
+        val grants = NexaWakeWordStore.openGrants(this)
+        val states = mapOf(
+            "acessibilidade" to grants.accessibilityRunning,
+            "sobreposicao" to grants.overlayGranted,
+            "tela_cheia" to grants.fullScreenIntentAllowed,
+            "notificacoes" to grants.notificationsGranted,
+            "bateria" to grants.batteryUnrestricted
+        )
+        for ((key, view) in wakeGrantStateViews) {
+            val granted = states[key] == true
+            view.text = if (granted) "✅" else "⚪"
+            view.setTextColor(if (granted) COLOR_ACCENT else COLOR_MUTED)
+        }
+    }
+
     private fun renderWakeWordStatus() {
+        renderWakeOpenGrants()
         val view = wakeWordStatusView ?: return
         val enabled = NexaWakeWordStore.isEnabled(this)
         val running = NexaWakeWordStore.isServiceRunning()
@@ -1803,6 +1883,16 @@ open class MainActivity : AppCompatActivity() {
                     append(" às $time")
                 }
                 append(".")
+            }
+            if (enabled && !NexaWakeWordStore.openGrants(this@MainActivity)
+                    .hasPrimaryOpenPath
+            ) {
+                append(
+                    "\n⚠️ Falta o caminho para abrir sem toque: ligue a " +
+                        "acessibilidade ou “aparecer sobre outros apps” " +
+                        "acima, senão o Android pode barrar a faixa e " +
+                        "sobrar só notificação."
+                )
             }
             if (!diag.isNullOrBlank()) append("\nDiagnóstico: $diag")
         }
@@ -1837,11 +1927,21 @@ open class MainActivity : AppCompatActivity() {
         }
         val ok = NexaWakeWordStore.setEnabled(this, true)
         renderWakeWordStatus()
+        val missingOpenPath =
+            !NexaWakeWordStore.openGrants(this).hasPrimaryOpenPath
         respond(
-            if (ok) "Palavra de ativação ligada (detector local e offline). " +
-                "Fale “Nexa” e depois o comando, sem tocar no celular. " +
-                "Microfone e CPU contínuos ainda gastam bateria."
-            else "Não consegui ligar a escuta agora. Veja o diagnóstico nesta tela.",
+            when {
+                !ok -> "Não consegui ligar a escuta agora. Veja o diagnóstico nesta tela."
+                missingOpenPath ->
+                    "Palavra de ativação ligada (detector local e offline). " +
+                        "Para a faixa abrir sozinha já ouvindo, ligue uma vez " +
+                        "a acessibilidade ou “aparecer sobre outros apps” " +
+                        "na lista desta tela."
+                else ->
+                    "Palavra de ativação ligada (detector local e offline). " +
+                        "Fale “Nexa” e depois o comando, sem tocar no celular. " +
+                        "Microfone e CPU contínuos ainda gastam bateria."
+            },
             record = false
         )
     }
@@ -5222,6 +5322,89 @@ open class MainActivity : AppCompatActivity() {
             )
         } catch (_: ActivityNotFoundException) {
             respond("Não consegui abrir a tela de acesso a notificações.", record = false)
+        }
+    }
+
+    // Concessões de uma vez para a palavra-chave abrir a faixa sem toque.
+
+    private fun openOverlaySettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+            respond(
+                "Abri “aparecer sobre outros apps”. Permita para o Nexa: " +
+                    "é o que deixa a faixa abrir sozinha já ouvindo ao " +
+                    "ouvir “Nexa”, sem tocar em notificação.",
+                record = false
+            )
+        } catch (_: ActivityNotFoundException) {
+            respond("Não consegui abrir a tela de sobreposição neste aparelho.", record = false)
+        }
+    }
+
+    private fun openFullScreenIntentSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+                respond(
+                    "Abri as notificações em tela cheia. Permita para o " +
+                        "Nexa abrir a faixa com o celular bloqueado.",
+                    record = false
+                )
+            } else {
+                // Antes do Android 14 não há tela de concessão: a
+                // permissão do manifesto já vale. Mostra as notificações.
+                openAppNotificationSettings()
+            }
+        } catch (_: ActivityNotFoundException) {
+            openAppNotificationSettings()
+        }
+    }
+
+    private fun openAppNotificationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
+            respond(
+                "Abri as notificações do Nexa. Deixe permitidas: elas são " +
+                    "só a reserva silenciosa, não o caminho esperado.",
+                record = false
+            )
+        } catch (_: ActivityNotFoundException) {
+            respond("Não consegui abrir as notificações do app.", record = false)
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+            respond(
+                "Abri a bateria do Nexa. Escolha sem restrição para o " +
+                    "Android não matar a escuta da palavra-chave.",
+                record = false
+            )
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+                respond("Não consegui abrir a tela de bateria.", record = false)
+            }
         }
     }
 

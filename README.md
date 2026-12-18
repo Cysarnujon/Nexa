@@ -13,10 +13,17 @@ Responde na tela e em voz (TTS em pt-BR).
   zipformer int8 dentro do APK) — falar “Nexa”/“ei Nexa”/“ok Nexa”
   sem tocar no celular abre a faixa já ouvindo o comando (o detector
   só pega a palavra; em “Nexa, liga a TV” fale a palavra e em seguida
-  o comando). Serviço em primeiro plano com notificação discreta,
-  sensibilidade ajustável (baixa/normal/alta), opção de pausar com a
-  tela apagada, volta após reiniciar se estava ligada e não acorda
-  com a própria voz. **Avisos honestos:** o modelo é de fonemas em
+  o comando). É o **único** caminho de ativação por palavra (sem loop
+  do reconhecedor do Android, sem segundo interruptor; o reconhecedor
+  pt-BR só ouve o comando depois que a faixa abre). A faixa abre
+  sozinha já ouvindo por camadas privilegiadas — acessibilidade
+  ligada, “aparecer sobre outros apps”, tela cheia — com lista de
+  concessões de uma vez (✅/⚪) na aba Acessibilidade; notificação
+  tocável é só último recurso silencioso, nunca o esperado. Serviço
+  em primeiro plano com notificação discreta, sensibilidade ajustável
+  (baixa/normal/alta), opção de pausar com a tela apagada, volta após
+  reiniciar se estava ligada e não acorda com a própria voz.
+  **Avisos honestos:** o modelo é de fonemas em
   inglês, então pode falhar com sotaque/pronúncia ou acordar sem
   querer; microfone + CPU contínuos ainda gastam bateria (bem menos
   que o antigo reconhecedor do Android em loop, e sem mandar áudio

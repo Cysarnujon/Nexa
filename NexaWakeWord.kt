@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
@@ -59,6 +60,15 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
  * - APK bem maior: biblioteca nativa do sherpa-onnx/onnxruntime
  *   (só arm64-v8a + armeabi-v7a) + modelo (~5 MB). Os binários NÃO
  *   ficam no repositório: o workflow baixa e injeta no build.
+ * - Este detector local é o ÚNICO caminho de ativação por palavra:
+ *   não há loop do reconhecedor do Android nem segundo interruptor.
+ *   O reconhecedor pt-BR só ouve o COMANDO depois que a faixa abre.
+ * - Abrir a faixa a partir de segundo plano é barrado por Android/
+ *   fabricante (realme/ColorOS inclusive): a abertura é em camadas
+ *   privilegiadas com conferência entre elas — acessibilidade ligada,
+ *   sobreposição concedida, full-screen intent — e a notificação
+ *   tocável é só último recurso silencioso, nunca o esperado. Ver
+ *   [NexaWakeOpenPolicy] e a lista de concessões na aba Acessibilidade.
  * - Com a tela apagada o fabricante pode limitar o serviço
  *   (economia de bateria). A opção "pausar com a tela apagada" existe
  *   para quem prefere economizar.
@@ -125,6 +135,84 @@ object NexaWakeWordConfig {
 
     fun sensitivityLabel(level: Int): String =
         SENSITIVITY_LABELS[normalizeSensitivity(level)]
+}
+
+// =======================================================================
+// Abertura da faixa em camadas (lógica pura, testável sem Android)
+// =======================================================================
+
+/** Concessões que destravam abrir a faixa sem toque, fotografadas agora. */
+data class NexaWakeOpenGrants(
+    /** Serviço de acessibilidade do Nexa conectado (ligado pelo sistema). */
+    val accessibilityRunning: Boolean,
+    /** "Aparecer sobre outros apps" concedido (SYSTEM_ALERT_WINDOW). */
+    val overlayGranted: Boolean,
+    /** Notificação de tela cheia permitida (Android 14+ exige concessão). */
+    val fullScreenIntentAllowed: Boolean,
+    /** Permissão de postar notificação (Android 13+). */
+    val notificationsGranted: Boolean,
+    /** Bateria sem restrição (não abre a faixa; evita matar a escuta). */
+    val batteryUnrestricted: Boolean
+) {
+    /**
+     * Caminho principal para abrir JÁ OUVINDO sem tocar em nada:
+     * acessibilidade (serviço ligado pelo sistema tem isenção de
+     * abertura em segundo plano) OU sobreposição concedida (isenção
+     * explícita do Android). Full-screen intent sozinho degrada para
+     * aviso tocável com a tela desbloqueada — por isso não conta aqui.
+     */
+    val hasPrimaryOpenPath: Boolean
+        get() = accessibilityRunning || overlayGranted
+}
+
+/** Uma tentativa de abertura, na ordem em que deve ser tentada. */
+enum class NexaWakeOpenAttempt {
+    /** Serviço de acessibilidade abre o trampolim/faixa. */
+    ACCESSIBILITY,
+
+    /** Sobreposição concedida: abertura direta tem isenção do Android. */
+    OVERLAY_DIRECT,
+
+    /** Notificação full-screen (abre sozinha com tela bloqueada/apagada). */
+    FULL_SCREEN_INTENT,
+
+    /** Trampolim direto sem isenção (alguns aparelhos deixam passar). */
+    DIRECT_TRAMPOLINE,
+
+    /** Último recurso silencioso: aviso tocável. Nunca o esperado. */
+    TAP_NOTIFICATION
+}
+
+/**
+ * Ordem das tentativas de abertura ao ouvir a palavra-chave. Cada
+ * tentativa é conferida (faixa veio para a frente?) antes da próxima,
+ * para não abrir duas vezes nem postar aviso à toa. A notificação
+ * tocável só entra no fim, e só se houver permissão de notificação.
+ */
+object NexaWakeOpenPolicy {
+
+    fun plan(grants: NexaWakeOpenGrants): List<NexaWakeOpenAttempt> {
+        val attempts = mutableListOf<NexaWakeOpenAttempt>()
+        if (grants.accessibilityRunning) attempts += NexaWakeOpenAttempt.ACCESSIBILITY
+        if (grants.overlayGranted) attempts += NexaWakeOpenAttempt.OVERLAY_DIRECT
+        if (grants.notificationsGranted && grants.fullScreenIntentAllowed) {
+            attempts += NexaWakeOpenAttempt.FULL_SCREEN_INTENT
+        }
+        // Sem caminho privilegiado, ainda vale tentar o trampolim direto
+        // antes de desistir para o aviso: há aparelho que deixa passar.
+        if (!grants.hasPrimaryOpenPath) attempts += NexaWakeOpenAttempt.DIRECT_TRAMPOLINE
+        if (grants.notificationsGranted) attempts += NexaWakeOpenAttempt.TAP_NOTIFICATION
+        return attempts
+    }
+
+    /** Nome curto do caminho, para diagnóstico e tela de concessões. */
+    fun label(attempt: NexaWakeOpenAttempt): String = when (attempt) {
+        NexaWakeOpenAttempt.ACCESSIBILITY -> "acessibilidade"
+        NexaWakeOpenAttempt.OVERLAY_DIRECT -> "sobreposição (aparecer sobre outros apps)"
+        NexaWakeOpenAttempt.FULL_SCREEN_INTENT -> "notificação de tela cheia"
+        NexaWakeOpenAttempt.DIRECT_TRAMPOLINE -> "abertura direta"
+        NexaWakeOpenAttempt.TAP_NOTIFICATION -> "notificação tocável (último recurso)"
+    }
 }
 
 // =======================================================================
@@ -237,6 +325,35 @@ object NexaWakeWordStore {
 
     /** O serviço está vivo agora? (Independe da preferência ligada.) */
     fun isServiceRunning(): Boolean = NexaWakeWordService.isRunning()
+
+    /**
+     * Fotografa as concessões que destravam abrir a faixa já ouvindo
+     * sem tocar em notificação (ver [NexaWakeOpenPolicy]). Usado pela
+     * lista de concessões da aba Acessibilidade e pelo disparo.
+     */
+    fun openGrants(context: Context): NexaWakeOpenGrants {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        return NexaWakeOpenGrants(
+            accessibilityRunning = NexaAccessibilityService.isRunning(),
+            overlayGranted = Settings.canDrawOverlays(context),
+            fullScreenIntentAllowed =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    manager?.canUseFullScreenIntent() == true
+                } else {
+                    // Antes do Android 14, USE_FULL_SCREEN_INTENT no
+                    // manifesto já concede; a tela de concessão é nova.
+                    true
+                },
+            notificationsGranted =
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED,
+            batteryUnrestricted =
+                power?.isIgnoringBatteryOptimizations(context.packageName) == true
+        )
+    }
 
     /**
      * Liga/desliga de verdade: grava a preferência e sobe/derruba o
@@ -771,6 +888,16 @@ class NexaWakeWordService : Service() {
      * faixa — "Nexa, liga a TV" numa frase: acorda na palavra e a faixa
      * ouve o resto. Por isso o microfone é solto ANTES de abrir a faixa
      * e a escuta fica pausada alguns segundos (cooldown + resposta).
+     *
+     * A abertura NÃO é um startActivity direto torcendo para passar:
+     * Android/fabricante barra abertura de segundo plano e o Fernando
+     * via só uma notificação para tocar ("não faz sentido"). Agora é
+     * em camadas privilegiadas ([NexaWakeOpenPolicy]), conferindo
+     * entre elas se a faixa veio para a frente: acessibilidade ligada
+     * -> sobreposição concedida -> full-screen intent -> (sem isenção)
+     * trampolim direto -> notificação tocável silenciosa, só como
+     * último recurso. O diagnóstico registra qual caminho abriu ou
+     * por que cada um falhou.
      */
     private fun trigger(keyword: String) {
         val now = System.currentTimeMillis()
@@ -783,14 +910,27 @@ class NexaWakeWordService : Service() {
         lastTriggerAtMs = now
         NexaWakeWordStore.recordTrigger(this)
         NexaWakeWordStore.recordHeard(this, keyword)
-        NexaWakeWordStore.recordDiagnostic(
-            this, "acordei com a palavra-chave ($keyword)"
-        )
+        // Solta o microfone do detector ANTES de abrir: a faixa precisa
+        // dele livre para já começar ouvindo o comando.
         releaseRecord()
         pausedUntilMs = now + PAUSE_AFTER_TRIGGER_MS
-        postStatus("acordei; faixa inferior aberta")
+        postStatus("acordei ($keyword); abrindo a faixa já ouvindo")
+        val generation = ++openGeneration
+        val attempts = NexaWakeOpenPolicy.plan(NexaWakeWordStore.openGrants(this))
+        // Respiro curto para o AudioRecord liberar de vez antes de a
+        // faixa pedir o microfone ao reconhecedor.
+        handler.postDelayed(
+            { runOpenAttempt(attempts, 0, now, generation, mutableListOf()) },
+            MIC_RELEASE_DELAY_MS
+        )
+    }
 
-        val stripIntent = Intent(this, NexaStripActivity::class.java).apply {
+    /** Geração da abertura atual: disparo novo invalida conferências velhas. */
+    @Volatile
+    private var openGeneration = 0
+
+    private fun stripIntent(): Intent =
+        Intent(this, NexaStripActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -799,43 +939,131 @@ class NexaWakeWordService : Service() {
             )
             putExtra(MainActivity.EXTRA_LISTEN, true)
         }
-        try {
-            startActivity(stripIntent)
-        } catch (_: Exception) {
-            // Abertura de segundo plano barrada: a conferência abaixo
-            // posta a notificação de tela cheia/tocável de reserva.
+
+    private fun trampolineIntent(triggerAtMs: Long): Intent =
+        Intent(this, NexaWakeActivity::class.java).apply {
+            putExtra(NexaWakeActivity.EXTRA_ORIGIN, "palavra-chave")
+            putExtra(NexaWakeActivity.EXTRA_ATTEMPT_AT, triggerAtMs)
+            // Quem confere e cai para a próxima camada é este serviço;
+            // o trampolim não posta notificação por conta própria.
+            putExtra(NexaWakeActivity.EXTRA_SUPPRESS_FALLBACK, true)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
         }
-        // Como no segurar-volume: se a faixa não vier para a frente em
-        // ~1,2 s, a abertura direta foi barrada e entra a notificação
-        // full-screen (mesmo caminho das rotinas agendadas).
-        handler.postDelayed({ verifyForegroundOrNotify(stripIntent, now) }, VERIFY_FOREGROUND_MS)
+
+    /** A faixa (ou o app) veio para a frente depois do disparo? */
+    private fun foregroundSince(triggerAtMs: Long): Boolean {
+        if (isAppForeground()) return true
+        val resumedAt = getSharedPreferences(
+            NexaAccessibilityService.PREFS_NAME, MODE_PRIVATE
+        ).getLong(NexaAccessibilityService.KEY_MAIN_RESUMED_AT, 0L)
+        return resumedAt >= triggerAtMs
     }
 
-    private fun verifyForegroundOrNotify(stripIntent: Intent, triggerAtMs: Long) {
-        if (destroyed) return
-        val prefs = getSharedPreferences(NexaAccessibilityService.PREFS_NAME, MODE_PRIVATE)
-        val resumedAt = prefs.getLong(NexaAccessibilityService.KEY_MAIN_RESUMED_AT, 0L)
-        if (isAppForeground() || resumedAt >= triggerAtMs) return
-        postWakeNotification(stripIntent)
-    }
-
-    private fun postWakeNotification(stripIntent: Intent) {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (manager == null) {
-            NexaWakeWordStore.recordDiagnostic(
-                this, "acordei, mas sem serviço de notificações para abrir a faixa"
+    private fun runOpenAttempt(
+        attempts: List<NexaWakeOpenAttempt>,
+        index: Int,
+        triggerAtMs: Long,
+        generation: Int,
+        failures: MutableList<String>
+    ) {
+        if (destroyed || generation != openGeneration) return
+        if (foregroundSince(triggerAtMs)) {
+            openSucceeded(attempts.getOrNull(index - 1), failures)
+            return
+        }
+        val attempt = attempts.getOrNull(index)
+        if (attempt == null) {
+            val detail = if (failures.isEmpty()) "nenhum caminho disponível"
+                else failures.joinToString("; ")
+            postStatus(
+                "acordei, mas não consegui abrir a faixa sem toque " +
+                    "($detail). Ligue a acessibilidade ou “aparecer sobre " +
+                    "outros apps” na aba Acessibilidade."
             )
             return
         }
+        val dispatched = try {
+            when (attempt) {
+                NexaWakeOpenAttempt.ACCESSIBILITY ->
+                    NexaAccessibilityService.instance()
+                        ?.wakeStripListening("palavra-chave", triggerAtMs) == true
+                NexaWakeOpenAttempt.OVERLAY_DIRECT,
+                NexaWakeOpenAttempt.DIRECT_TRAMPOLINE -> {
+                    startActivity(trampolineIntent(triggerAtMs))
+                    true
+                }
+                NexaWakeOpenAttempt.FULL_SCREEN_INTENT ->
+                    postWakeNotification(fullScreen = true)
+                NexaWakeOpenAttempt.TAP_NOTIFICATION ->
+                    postWakeNotification(fullScreen = false)
+            }
+        } catch (e: Exception) {
+            failures += "${NexaWakeOpenPolicy.label(attempt)} recusado " +
+                "(${e.javaClass.simpleName})"
+            false
+        }
+        if (!dispatched) {
+            if (failures.none { it.startsWith(NexaWakeOpenPolicy.label(attempt)) }) {
+                failures += "${NexaWakeOpenPolicy.label(attempt)} indisponível"
+            }
+            runOpenAttempt(attempts, index + 1, triggerAtMs, generation, failures)
+            return
+        }
+        // Confere se ESTA camada trouxe a faixa; se não, próxima camada.
+        val verifyMs = when (attempt) {
+            NexaWakeOpenAttempt.FULL_SCREEN_INTENT,
+            NexaWakeOpenAttempt.TAP_NOTIFICATION -> VERIFY_NOTIFICATION_MS
+            else -> VERIFY_FOREGROUND_MS
+        }
+        handler.postDelayed({
+            if (destroyed || generation != openGeneration) return@postDelayed
+            if (foregroundSince(triggerAtMs)) {
+                openSucceeded(attempt, failures)
+            } else {
+                failures += "${NexaWakeOpenPolicy.label(attempt)} não " +
+                    "trouxe a faixa para a frente"
+                runOpenAttempt(attempts, index + 1, triggerAtMs, generation, failures)
+            }
+        }, verifyMs)
+    }
+
+    private fun openSucceeded(
+        attempt: NexaWakeOpenAttempt?,
+        failures: List<String>
+    ) {
+        // Faixa aberta já ouvindo: aviso de reserva não pode ficar na tela.
+        try {
+            getSystemService(NotificationManager::class.java)
+                ?.cancel(WAKE_NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+        val via = attempt?.let { NexaWakeOpenPolicy.label(it) } ?: "abertura direta"
+        val before = if (failures.isEmpty()) ""
+            else " (antes falhou: ${failures.joinToString("; ")})"
+        postStatus("acordei; faixa aberta já ouvindo via $via$before")
+    }
+
+    /**
+     * Notificação de abertura: full-screen intent quando permitido
+     * (abre sozinha com tela bloqueada/apagada; desbloqueada pode
+     * degradar para aviso no topo) ou, no fim da fila, aviso tocável.
+     * Sempre silenciosa (sem som/vibração): é reserva, não o caminho
+     * esperado — o esperado é a faixa abrir sozinha já ouvindo.
+     * Retorna false se não deu nem para postar.
+     */
+    private fun postWakeNotification(fullScreen: Boolean): Boolean {
+        val manager = getSystemService(NotificationManager::class.java)
+            ?: return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            NexaWakeWordStore.recordDiagnostic(
-                this,
-                "acordei, mas a abertura foi barrada e falta permissão de notificação"
-            )
-            return
+            return false
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -844,14 +1072,19 @@ class NexaWakeWordService : Service() {
                     "Acordar o Nexa pela palavra-chave",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Abre a faixa inferior ao ouvir a palavra-chave"
+                    description = "Reserva silenciosa para abrir a faixa " +
+                        "inferior ao ouvir a palavra-chave"
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
             )
         }
         val pending = PendingIntent.getActivity(
             this,
             WAKE_NOTIFICATION_ID,
-            stripIntent,
+            stripIntent(),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -863,25 +1096,26 @@ class NexaWakeWordService : Service() {
         val notification = builder
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Nexa")
-            .setContentText("Ouvi a palavra-chave; toque para falar")
+            .setContentText("Ouvi “Nexa”; toque para falar")
             .setCategory(Notification.CATEGORY_CALL)
-            .setPriority(Notification.PRIORITY_HIGH)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setPriority(Notification.PRIORITY_MAX)
+            .setDefaults(0)
             .setContentIntent(pending)
-            .setFullScreenIntent(pending, true)
             .setAutoCancel(true)
             .apply {
+                if (fullScreen) setFullScreenIntent(pending, true)
                 // Aviso velho não pode abrir a faixa minutos depois.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     setTimeoutAfter(WAKE_NOTIFICATION_TIMEOUT_MS)
                 }
             }
             .build()
-        try {
+        return try {
             manager.notify(WAKE_NOTIFICATION_ID, notification)
+            true
         } catch (_: SecurityException) {
-            NexaWakeWordStore.recordDiagnostic(
-                this, "acordei, mas o sistema recusou a notificação de reserva"
-            )
+            false
         }
     }
 
@@ -1024,7 +1258,7 @@ class NexaWakeWordService : Service() {
         const val ACTION_REFRESH = "com.nexus.nexa.ACAO_PALAVRA_CHAVE_ATUALIZAR"
 
         private const val CHANNEL_ID = "nexa_palavra_chave"
-        private const val WAKE_CHANNEL_ID = "nexa_palavra_chave_acordar"
+        private const val WAKE_CHANNEL_ID = "nexa_palavra_chave_acordar_silencioso"
         private const val NOTIFICATION_ID = 4210
         private const val WAKE_NOTIFICATION_ID = 4211
 
@@ -1038,7 +1272,11 @@ class NexaWakeWordService : Service() {
         private const val MAX_BACKOFF_MS = 30_000L
         private const val TRIGGER_COOLDOWN_MS = 4_000L
         private const val PAUSE_AFTER_TRIGGER_MS = 9_000L
-        private const val VERIFY_FOREGROUND_MS = 1_200L
+        private const val MIC_RELEASE_DELAY_MS = 120L
+        // Conferência por camada: tempo para a faixa vir para a frente
+        // antes de tentar o próximo caminho de abertura.
+        private const val VERIFY_FOREGROUND_MS = 700L
+        private const val VERIFY_NOTIFICATION_MS = 900L
         private const val WAKE_NOTIFICATION_TIMEOUT_MS = 20_000L
 
         @Volatile

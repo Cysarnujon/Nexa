@@ -240,7 +240,11 @@ nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
   fonemas em inglês pode falhar com sotaque, microfone + CPU
   contínuos ainda gastam bateria e o APK é maior; ver aviso no
   README). O detector só pega a palavra: a faixa abre ouvindo o
-  comando.
+  comando. Único caminho de ativação por palavra (sem loop do
+  reconhecedor, sem segundo interruptor); abertura da faixa em
+  camadas privilegiadas (acessibilidade, sobreposição, tela cheia)
+  com concessões de uma vez na aba Acessibilidade — notificação
+  tocável só como último recurso silencioso.
 - ✅ Automações quando/se/faça: bateria baixa/cheia, carregador,
   tela ligada/desligada, fone, Wi-Fi, Bluetooth e abrir app, com
   condição em texto ("dia de semana e entre 8 e 18") e variáveis

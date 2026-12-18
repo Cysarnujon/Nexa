@@ -776,17 +776,104 @@ class CommandParserTest {
     // ------------------------------------------------- palavra de ativação
 
     @Test
-    fun palavraChaveExtraiComando() {
-        assertEquals("", NexaWakeWordMatcher.extractCommand("Nexa"))
-        assertEquals("", NexaWakeWordMatcher.extractCommand("ei Nexa"))
-        assertEquals("liga a tv", NexaWakeWordMatcher.extractCommand("Nexa, liga a TV"))
+    fun palavraChaveConfigDoDetectorLocal() {
+        // Palavras do detector local (sherpa-onnx): tokens BPE do modelo
+        // + rótulo. "Ei Nexa" (pt) é pego pela forma "hey Nexa".
         assertEquals(
-            "aumenta o volume",
-            NexaWakeWordMatcher.extractCommand("ok Nexa aumenta o volume")
+            listOf(
+                "▁NE X A @NEXA",
+                "▁HE Y ▁NE X A @HEY_NEXA",
+                "▁O K ▁NE X A @OK_NEXA"
+            ),
+            NexaWakeWordConfig.KEYWORD_LINES
         )
-        assertEquals(null, NexaWakeWordMatcher.extractCommand("liga a tv"))
-        assertEquals(null, NexaWakeWordMatcher.extractCommand("nessa casa"))
-        assertTrue(NexaWakeWordMatcher.isWakeOnly("oi Nexa"))
+        // Arquivos do modelo em assets/kws/ (injetados pelo workflow).
+        assertTrue(NexaWakeWordConfig.ENCODER.endsWith(".int8.onnx"))
+        assertTrue(NexaWakeWordConfig.DECODER.endsWith(".int8.onnx"))
+        assertTrue(NexaWakeWordConfig.JOINER.endsWith(".int8.onnx"))
+        assertEquals("kws/tokens.txt", NexaWakeWordConfig.TOKENS)
+        assertEquals("kws/keywords.txt", NexaWakeWordConfig.KEYWORDS_FILE)
+        // Sensibilidade: menor threshold = mais sensível.
+        assertTrue(
+            NexaWakeWordConfig.thresholdFor(NexaWakeWordConfig.SENSITIVITY_HIGH) <
+                NexaWakeWordConfig.thresholdFor(NexaWakeWordConfig.SENSITIVITY_NORMAL)
+        )
+        assertTrue(
+            NexaWakeWordConfig.thresholdFor(NexaWakeWordConfig.SENSITIVITY_NORMAL) <
+                NexaWakeWordConfig.thresholdFor(NexaWakeWordConfig.SENSITIVITY_LOW)
+        )
+        assertTrue(NexaWakeWordConfig.thresholdFor(1) == 0.25f)
+        // Nível fora da faixa é preso nos extremos; padrão é o normal.
+        assertEquals(0, NexaWakeWordConfig.normalizeSensitivity(-5))
+        assertEquals(2, NexaWakeWordConfig.normalizeSensitivity(99))
+        assertEquals(
+            NexaWakeWordConfig.SENSITIVITY_NORMAL,
+            NexaWakeWordConfig.DEFAULT_SENSITIVITY
+        )
+        assertEquals("Alta", NexaWakeWordConfig.sensitivityLabel(2))
+    }
+
+    @Test
+    fun palavraChaveAbreFaixaEmCamadasSemToque() {
+        fun grants(
+            accessibility: Boolean = false,
+            overlay: Boolean = false,
+            fullScreen: Boolean = false,
+            notifications: Boolean = true,
+            battery: Boolean = false
+        ) = NexaWakeOpenGrants(
+            accessibilityRunning = accessibility,
+            overlayGranted = overlay,
+            fullScreenIntentAllowed = fullScreen,
+            notificationsGranted = notifications,
+            batteryUnrestricted = battery
+        )
+        // Caminho principal: acessibilidade primeiro, sobreposição
+        // depois; notificação tocável só no fim, como último recurso.
+        assertEquals(
+            listOf(
+                NexaWakeOpenAttempt.ACCESSIBILITY,
+                NexaWakeOpenAttempt.OVERLAY_DIRECT,
+                NexaWakeOpenAttempt.FULL_SCREEN_INTENT,
+                NexaWakeOpenAttempt.TAP_NOTIFICATION
+            ),
+            NexaWakeOpenPolicy.plan(
+                grants(accessibility = true, overlay = true, fullScreen = true)
+            )
+        )
+        // Só sobreposição já é caminho principal (sem abertura direta
+        // sem isenção no meio).
+        assertEquals(
+            listOf(
+                NexaWakeOpenAttempt.OVERLAY_DIRECT,
+                NexaWakeOpenAttempt.TAP_NOTIFICATION
+            ),
+            NexaWakeOpenPolicy.plan(grants(overlay = true))
+        )
+        assertTrue(grants(overlay = true).hasPrimaryOpenPath)
+        assertTrue(grants(accessibility = true).hasPrimaryOpenPath)
+        // Tela cheia sozinha NÃO é caminho principal: com a tela
+        // desbloqueada ela degrada para aviso tocável.
+        assertTrue(!grants(fullScreen = true).hasPrimaryOpenPath)
+        assertEquals(
+            listOf(
+                NexaWakeOpenAttempt.FULL_SCREEN_INTENT,
+                NexaWakeOpenAttempt.DIRECT_TRAMPOLINE,
+                NexaWakeOpenAttempt.TAP_NOTIFICATION
+            ),
+            NexaWakeOpenPolicy.plan(grants(fullScreen = true))
+        )
+        // Sem concessão nenhuma e sem notificação: só tenta direto,
+        // nunca inventa aviso que o Android recusaria.
+        assertEquals(
+            listOf(NexaWakeOpenAttempt.DIRECT_TRAMPOLINE),
+            NexaWakeOpenPolicy.plan(grants(notifications = false))
+        )
+        // Bateria sem restrição não muda a ordem de abertura.
+        assertEquals(
+            NexaWakeOpenPolicy.plan(grants(accessibility = true)),
+            NexaWakeOpenPolicy.plan(grants(accessibility = true, battery = true))
+        )
     }
 
     // ------------------------------------------------- automações/condições
