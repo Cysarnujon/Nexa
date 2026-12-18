@@ -1,0 +1,429 @@
+name: Gerar APK Nexa
+# Nexa v1: assistente pessoal Android por comandos de regra em pt-BR.
+# O repositório guarda só os .kt na raiz (+ tests/); este workflow monta
+# o projeto Gradle em app/, gera manifest/widget/ícones e compila o APK.
+
+on:
+  push:
+    branches: [ main, master, 'feature/**' ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Baixar Gradle 8.9
+        run: |
+          curl -sL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o gradle.zip
+          unzip -q gradle.zip
+
+      - name: Montar projeto Android
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/java/com/nexus/nexa
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mkdir -p app/src/test/java/com/nexus/nexa
+
+          cp MainActivity.kt app/src/main/java/com/nexus/nexa/MainActivity.kt
+          cp CommandParser.kt app/src/main/java/com/nexus/nexa/CommandParser.kt
+          cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
+          cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
+          cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
+          cp tests/CommandParserTest.kt app/src/test/java/com/nexus/nexa/CommandParserTest.kt
+
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
+          cat << 'EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "Nexa"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.1.0" apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.nexus.nexa"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.nexus.nexa"
+                  minSdk = 24
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildTypes {
+                  getByName("release") {
+                      isMinifyEnabled = false
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("androidx.core:core-ktx:1.15.0")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("androidx.activity:activity-ktx:1.9.3")
+              testImplementation("junit:junit:4.13.2")
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/colors.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="nexa_bg">#0B1220</color>
+              <color name="nexa_accent">#2DD4BF</color>
+          </resources>
+          EOF
+
+          # Ícone vetorial do Nexa: círculo verde-água com microfone branco.
+          # Serve de foreground do adaptive icon, ícone do tile e do widget.
+          cat << 'EOF' > app/src/main/res/drawable/ic_nexa.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#2DD4BF"
+                  android:pathData="M22,54 a32,32 0 1,1 64,0 a32,32 0 1,1 -64,0 Z" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M47,39 v12 a7,7 0 0,0 14,0 v-12 a7,7 0 0,0 -14,0 Z" />
+              <path
+                  android:fillColor="@android:color/transparent"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeWidth="4"
+                  android:strokeLineCap="round"
+                  android:pathData="M40,52 a14,14 0 0,0 28,0" />
+              <path
+                  android:fillColor="@android:color/transparent"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeWidth="4"
+                  android:strokeLineCap="round"
+                  android:pathData="M54,66 v8" />
+              <path
+                  android:fillColor="@android:color/transparent"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeWidth="4"
+                  android:strokeLineCap="round"
+                  android:pathData="M44,78 h20" />
+          </vector>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/nexa_bg" />
+              <foreground android:drawable="@drawable/ic_nexa" />
+          </adaptive-icon>
+          EOF
+
+          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
+             app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+
+          # Fundo arredondado do widget.
+          cat << 'EOF' > app/src/main/res/drawable/widget_nexa_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <corners android:radius="20dp" />
+              <solid android:color="#16233C" />
+              <stroke android:width="1dp" android:color="#2DD4BF" />
+          </shape>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/layout/widget_nexa.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@drawable/widget_nexa_bg"
+              android:gravity="center_vertical"
+              android:orientation="horizontal"
+              android:padding="14dp">
+              <ImageView
+                  android:layout_width="44dp"
+                  android:layout_height="44dp"
+                  android:contentDescription="Nexa"
+                  android:src="@drawable/ic_nexa" />
+              <LinearLayout
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_marginStart="12dp"
+                  android:orientation="vertical">
+                  <TextView
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="Nexa"
+                      android:textColor="#E8EEF7"
+                      android:textSize="18sp"
+                      android:textStyle="bold" />
+                  <TextView
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="Toque e fale"
+                      android:textColor="#9AA8BE"
+                      android:textSize="13sp" />
+              </LinearLayout>
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/widget_nexa_info.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="180dp"
+              android:minHeight="56dp"
+              android:targetCellWidth="3"
+              android:targetCellHeight="1"
+              android:updatePeriodMillis="0"
+              android:initialLayout="@layout/widget_nexa"
+              android:resizeMode="horizontal"
+              android:widgetCategory="home_screen" />
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <!-- TV na rede local (pareamento/controle/descoberta NSD) -->
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+              <!-- Ouvir comandos de voz -->
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <!-- Achar o número ao "ligar para <nome>" (discador, sem ligar sozinho) -->
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <!-- Criar alarme/timer no relógio (faltava na v1: alarme recusado) -->
+              <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+              <!-- Brilho: permissão especial, concedida na tela do sistema -->
+              <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+              <!-- "Onde estou" (pedida só nesse comando) -->
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+              <!-- Visibilidade de pacotes (Android 11+): apps lançáveis para
+                   "abre o <app>", serviço de reconhecimento de voz e os
+                   intents de relógio/busca/câmera que o Nexa resolve. -->
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.WEB_SEARCH" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.SET_ALARM" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.SET_TIMER" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.SHOW_ALARMS" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.media.action.IMAGE_CAPTURE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.DIAL" />
+                      <data android:scheme="tel" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.SENDTO" />
+                      <data android:scheme="smsto" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.VIEW" />
+                      <data android:scheme="geo" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.DELETE" />
+                      <data android:scheme="package" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="Nexa"
+                  android:theme="@style/Theme.AppCompat.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <receiver
+                      android:name=".NexaWidget"
+                      android:exported="true"
+                      android:label="Nexa">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_nexa_info" />
+                  </receiver>
+                  <service
+                      android:name=".NexaTileService"
+                      android:exported="true"
+                      android:label="Nexa"
+                      android:icon="@drawable/ic_nexa"
+                      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+                      <intent-filter>
+                          <action android:name="android.service.quicksettings.action.QS_TILE" />
+                      </intent-filter>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+      - name: Gerar ícones PNG do launcher (fallback pré-Android 8)
+        run: |
+          set -euo pipefail
+          python3 << 'PYEOF'
+          import math, os, struct, zlib
+
+          # Mesmo desenho do vetor ic_nexa.xml, rasterizado em Python puro
+          # (sem binários no repositório). Coordenadas num espaço 108x108.
+          BG = (11, 18, 32, 255)
+          ACCENT = (45, 212, 191, 255)
+          WHITE = (255, 255, 255, 255)
+          TRANSPARENT = (0, 0, 0, 0)
+
+          def pixel(x, y):
+              # Quadrado arredondado de fundo.
+              cx = min(max(x, 24.0), 84.0)
+              cy = min(max(y, 24.0), 84.0)
+              if math.hypot(x - cx, y - cy) > 24.0:
+                  return TRANSPARENT
+              color = BG
+              if math.hypot(x - 54.0, y - 54.0) <= 32.0:
+                  color = ACCENT
+              # Cápsula do microfone.
+              if (47.0 <= x <= 61.0 and 39.0 <= y <= 51.0) or \
+                 math.hypot(x - 54.0, y - 39.0) <= 7.0 or \
+                 math.hypot(x - 54.0, y - 51.0) <= 7.0:
+                  color = WHITE
+              # Arco de suporte, haste e base.
+              if y >= 52.0 and abs(math.hypot(x - 54.0, y - 52.0) - 14.0) <= 2.0:
+                  color = WHITE
+              if abs(x - 54.0) <= 2.0 and 66.0 <= y <= 74.0:
+                  color = WHITE
+              if abs(x - 54.0) <= 10.0 and abs(y - 76.0) <= 2.0:
+                  color = WHITE
+              return color
+
+          def render(size):
+              rows = []
+              for j in range(size):
+                  row = bytearray()
+                  for i in range(size):
+                      # Supersampling 2x2 para bordas suaves.
+                      acc = [0, 0, 0, 0]
+                      for dy in (0.25, 0.75):
+                          for dx in (0.25, 0.75):
+                              c = pixel((i + dx) * 108.0 / size, (j + dy) * 108.0 / size)
+                              for k in range(4):
+                                  acc[k] += c[k]
+                      row += bytes(v // 4 for v in acc)
+                  rows.append(b"\x00" + bytes(row))
+              return b"".join(rows)
+
+          def chunk(tag, data):
+              return (struct.pack(">I", len(data)) + tag + data +
+                      struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+          def write_png(path, size):
+              ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+              png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
+                     chunk(b"IDAT", zlib.compress(render(size), 9)) +
+                     chunk(b"IEND", b""))
+              with open(path, "wb") as f:
+                  f.write(png)
+
+          for folder, size in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72),
+                               ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144),
+                               ("mipmap-xxxhdpi", 192)]:
+              os.makedirs("app/src/main/res/" + folder, exist_ok=True)
+              write_png("app/src/main/res/" + folder + "/ic_launcher.png", size)
+              write_png("app/src/main/res/" + folder + "/ic_launcher_round.png", size)
+          print("Ícones PNG gerados.")
+          PYEOF
+
+      - name: Executar testes unitários
+        run: ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Compilar APK Release (com novas tentativas para falhas temporárias do Maven)
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            echo "Tentativa ${attempt}/3 de compilação"
+            if ./gradle-8.9/bin/gradle assembleRelease --no-daemon --stacktrace; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait_seconds=$((attempt * 30))
+              echo "Compilação falhou. Aguardando ${wait_seconds}s antes de tentar novamente (ex.: limite HTTP 429 do Maven Central)."
+              sleep "$wait_seconds"
+            fi
+          done
+          echo "Falha após 3 tentativas de compilação."
+          exit 1
+
+      - name: Disponibilizar APK Release para Download
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexa-release
+          path: app/build/outputs/apk/release/app-release.apk
