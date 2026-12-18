@@ -1,5 +1,6 @@
 package com.nexus.nexa
 
+import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
@@ -296,8 +297,8 @@ class NexaAccessibilityService : AccessibilityService() {
             serviceInfo?.let { info ->
                 info.flags = info.flags or
                     AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS or
-                    // Botão flutuante de acessibilidade do sistema abre
-                    // o trampolim (accessibilityButtonTargetActivity).
+                    // Botão flutuante de acessibilidade do sistema:
+                    // o clique chega pelo AccessibilityButtonController.
                     AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON
                 serviceInfo = info
             }
@@ -305,30 +306,75 @@ class NexaAccessibilityService : AccessibilityService() {
             // Se o aparelho recusar, o XML já pede a flag; ações globais
             // continuam funcionando, só o segurar-volume pode falhar.
         }
+        registerButtonCallback()
+    }
+
+    // Botão flutuante de acessibilidade do sistema (o ícone que já fica
+    // na tela do Fernando): mecanismo público é registrar callback no
+    // AccessibilityButtonController (API 26+), com a flag
+    // FLAG_REQUEST_ACCESSIBILITY_BUTTON no config. NÃO existe atributo
+    // android:accessibilityButtonTargetActivity no config XML — ele
+    // quebra o link de recursos (AAPT: attribute not found).
+    private var buttonCallback:
+        AccessibilityButtonController.AccessibilityButtonCallback? = null
+
+    private fun registerButtonCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (buttonCallback != null) return
+        try {
+            val callback =
+                object : AccessibilityButtonController.AccessibilityButtonCallback() {
+                    override fun onClicked(
+                        controller: AccessibilityButtonController
+                    ) {
+                        onButtonClicked()
+                    }
+                }
+            accessibilityButtonController.registerAccessibilityButtonCallback(
+                callback, mainHandler
+            )
+            buttonCallback = callback
+        } catch (_: Exception) {
+            // Sem botão flutuante neste aparelho: segurar volume e
+            // widget/tile continuam valendo.
+        }
+    }
+
+    private fun unregisterButtonCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            buttonCallback?.let {
+                accessibilityButtonController.unregisterAccessibilityButtonCallback(it)
+            }
+        } catch (_: Exception) {
+            // Serviço já desconectando; nada a fazer.
+        }
+        buttonCallback = null
+    }
+
+    private fun onButtonClicked() {
+        logDiag(this, KEY_DIAG_LAST_BUTTON_AT, System.currentTimeMillis())
+        vibrateDouble(this)
+        wakeNexa("botao")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         clearInstance()
         cancelHold()
+        unregisterButtonCallback()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         clearInstance()
         cancelHold()
+        unregisterButtonCallback()
         super.onDestroy()
     }
 
     private fun clearInstance() {
         if (instanceRef?.get() === this) instanceRef = null
     }
-
-    // Botão flutuante de acessibilidade do sistema: o callback
-    // onAccessibilityButtonClicked() é API oculta (não compila contra o
-    // android.jar público). O mecanismo público é
-    // android:accessibilityButtonTargetActivity no config apontando para
-    // NexaWakeActivity — o sistema abre o trampolim ao tocar no botão
-    // flutuante, e ele acorda o Nexa já ouvindo (mesmas camadas).
 
     /** Não lemos a tela: eventos de acessibilidade são ignorados. */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -420,7 +466,7 @@ class NexaAccessibilityService : AccessibilityService() {
     private fun onHoldDetected() {
         logDiag(this, KEY_DIAG_LAST_HOLD_AT, System.currentTimeMillis())
         vibrateDouble(this)
-        wakeNexa()
+        wakeNexa("volume")
     }
 
     /**
@@ -435,12 +481,12 @@ class NexaAccessibilityService : AccessibilityService() {
      *    direto (Android 14+ pode exigir permissão de tela cheia, aí
      *    continua tocável). Nunca fica sem caminho.
      */
-    private fun wakeNexa() {
+    private fun wakeNexa(origin: String) {
         val attemptAt = System.currentTimeMillis()
         logDiag(this, KEY_DIAG_LAST_WAKE_AT, attemptAt)
         try {
             val trampoline = Intent(this, NexaWakeActivity::class.java).apply {
-                putExtra(NexaWakeActivity.EXTRA_ORIGIN, "volume")
+                putExtra(NexaWakeActivity.EXTRA_ORIGIN, origin)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
