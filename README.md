@@ -6,7 +6,7 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v1)
+## Estado (v2 — comandos Android)
 
 - ✅ Tela única com botão grande de microfone (reconhecimento de voz
   pt-BR do Android), campo para digitar comando, histórico dos últimos
@@ -18,6 +18,15 @@ Responde na tela e em voz (TTS em pt-BR).
   v2, o mesmo do Teclado Barra Pro): descoberta na rede, pareamento com
   código de 6 caracteres, reconexão automática ao abrir o app e
   comando enfileirado se você falar com a TV desconectada.
+- ✅ Comandos do celular: lanterna, volume do celular/mídia/toque,
+  brilho, bateria/carregamento, modo vibração/silencioso/não perturbe,
+  telas de Wi-Fi/Bluetooth/modo avião/permissões/segurança, aplicativos
+  instalados, desinstalar pelo nome, SMS preenchido, pesquisar contato,
+  mídia do celular, arquivos, armazenamento, mapas/rota, localização,
+  informações do aparelho e sensores.
+- 📋 Catálogo completo da lista de comandos Android, com o que funciona,
+  o que precisa de permissão especial/acessibilidade e o que o Android
+  não permite: [`comandos-android.md`](comandos-android.md).
 - ⏳ Sem palavra de ativação ("ei, Nexa") por enquanto — é toque para
   falar. Sem IA: o que ele não entende cai na lista de não entendidas.
 
@@ -30,6 +39,7 @@ Arquivos na raiz do repositório:
 | `TvProtocol.kt` / `TvClient.kt` | Protocolo e cliente da TV (reaproveitados do Teclado Barra Pro) |
 | `NexaWidget.kt` | Widget + tile de Configurações rápidas |
 | `tests/CommandParserTest.kt` | Testes unitários do parser |
+| `comandos-android.md` | Catálogo de comandos Android (✅/🔐/⛔) |
 | `.github/workflows/gerar-apk.yml` | Monta o projeto Gradle, roda os testes e gera o APK |
 
 ## Como compilar e instalar
@@ -74,17 +84,26 @@ normais funcionam:
 - "abre a Netflix na TV" / "abre o YouTube na TV" / "abre o Prime na TV"
 - "tela inicial da TV" / "volta na TV" / "pausa na TV" / "continua na TV"
 
-**Celular:**
+**Celular** (catálogo completo em [`comandos-android.md`](comandos-android.md)):
 
-- "abre o WhatsApp" — qualquer app pelo nome que aparece na gaveta
-  (também: "abre a câmera", "abre as configurações", "abre o telefone",
-  "abre as mensagens", "abre o relógio", "abre a galeria")
-- "liga para Maria" — acha o contato e abre o discador já preenchido
-  (você confirma tocando em ligar; o Nexa não liga sozinho)
+- "abre o WhatsApp" — qualquer app pelo nome (também câmera, galeria,
+  contatos, telefone, mensagens, navegador, Play Store, configurações)
+- "liga para Maria" / "manda sms pra Maria dizendo chego já" /
+  "pesquisa contato Maria"
+- "liga/desliga a lanterna", "aumenta o volume do celular",
+  "aumenta o brilho", "quanto tem de bateria", "modo vibração",
+  "não perturbe", "abre o Wi-Fi" (abre a tela: alternar direto é
+  bloqueado pelo Android)
+- "quais aplicativos instalados", "desinstala o aplicativo X"
+- "toca música" / "pausa a música" / "próxima música"
 - "alarme para as 7 e meia" / "timer de 10 minutos"
-- "pesquisa receita de bolo" — busca na web
-- "procura no YouTube música ao vivo"
+- "pesquisa receita de bolo", "procura no YouTube música ao vivo"
+- "abre os mapas", "rota para o centro", "onde estou"
+- "quanto espaço livre", "informações do aparelho", "quais sensores"
 - "que horas são" / "que dia é hoje" / "ajuda"
+
+> "Aumenta o volume" e "pausa" sozinhos continuam sendo da TV. Para o
+> celular, diga "volume do celular" e "pausa a música".
 
 O que ele não entender entra na lista **Frases não entendidas** da tela
 — é o material para ensinar comandos novos nas próximas versões.

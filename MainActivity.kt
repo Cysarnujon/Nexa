@@ -1,6 +1,21 @@
 package com.nexus.nexa
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.location.Geocoder
+import android.location.LocationManager
+import android.media.AudioManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.view.KeyEvent
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -54,6 +69,7 @@ class MainActivity : AppCompatActivity() {
 
         private const val REQ_RECORD_AUDIO = 1
         private const val REQ_READ_CONTACTS = 2
+        private const val REQ_LOCATION = 3
 
         private const val PREFS = "nexa"
         private const val KEY_CERT = "tv_cert_b64"
@@ -170,6 +186,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingTvToken = 0
 
     private var pendingCallName: String? = null
+    private var pendingContactAction: String = "call"
+    private var pendingSmsMessage: String? = null
+    private var flashlightOn = false
 
     // ========================================================================
     // Ciclo de vida
@@ -431,7 +450,8 @@ class MainActivity : AppCompatActivity() {
         root.addView(label(
             "Exemplos: “liga a TV”, “aumenta o volume”, “abre a Netflix na TV”, " +
                 "“abre o WhatsApp”, “liga para Maria”, “alarme para as 7 e meia”, " +
-                "“timer de 10 minutos”, “pesquisa receita de bolo”, “que horas são”, “ajuda”.",
+                "“timer de 10 minutos”, “liga a lanterna”, “quanto tem de bateria”, " +
+                "“pesquisa receita de bolo”, “que horas são”, “ajuda”.",
             13f, COLOR_MUTED
         ).apply { setPadding(0, dp(24), 0, 0) })
 
@@ -607,9 +627,16 @@ class MainActivity : AppCompatActivity() {
             }
             REQ_READ_CONTACTS -> {
                 val name = pendingCallName
+                val action = pendingContactAction
+                val sms = pendingSmsMessage
                 pendingCallName = null
+                pendingSmsMessage = null
                 if (granted && name != null) {
-                    callContact(name)
+                    when (action) {
+                        "sms" -> sendSmsToContact(name, sms)
+                        "search" -> searchContact(name)
+                        else -> callContact(name)
+                    }
                 } else if (!granted) {
                     respond(
                         "Sem a permissão de contatos eu não consigo achar o número. " +
@@ -617,6 +644,10 @@ class MainActivity : AppCompatActivity() {
                         record = false
                     )
                 }
+            }
+            REQ_LOCATION -> {
+                if (granted) currentLocation()
+                else respond("Sem a permissão de localização eu não consigo dizer onde você está.", record = false)
             }
         }
     }
@@ -713,6 +744,27 @@ class MainActivity : AppCompatActivity() {
             is NexaCommand.TvBack, is NexaCommand.TvPause, is NexaCommand.TvPlay ->
                 executeTvCommand(command)
 
+            is NexaCommand.PhoneVolume -> phoneVolume(command)
+            is NexaCommand.PhoneMute -> phoneMute()
+            is NexaCommand.Flashlight -> setFlashlight(command.turnOn)
+            is NexaCommand.Brightness -> setBrightness(command)
+            is NexaCommand.BatteryInfo -> respond(batteryText())
+            is NexaCommand.OpenSettings -> openSettingsScreen(command.screen)
+            is NexaCommand.RingerMode -> setRingerMode(command.mode)
+            is NexaCommand.ListApps -> listApps()
+            is NexaCommand.UninstallApp -> uninstallApp(command.name)
+            is NexaCommand.SendSms -> requestContact(command.name, "sms", command.message)
+            is NexaCommand.SearchContact -> requestContact(command.name, "search", null)
+            is NexaCommand.MediaControl -> mediaControl(command.action)
+            is NexaCommand.NotificationPanel -> openNotificationPanel(command.quickSettings)
+            is NexaCommand.DarkMode -> darkMode(command.enabled)
+            is NexaCommand.OpenFiles -> openFiles()
+            is NexaCommand.StorageInfo -> respond(storageText())
+            is NexaCommand.OpenMaps -> openMaps(command.query)
+            is NexaCommand.RouteTo -> routeTo(command.destination)
+            is NexaCommand.CurrentLocation -> requestCurrentLocation()
+            is NexaCommand.DeviceInfo -> respond(deviceInfoText())
+            is NexaCommand.SensorsInfo -> respond(sensorsText())
             is NexaCommand.OpenApp -> openAppByName(command.name)
             is NexaCommand.CallContact -> requestCallContact(command.name)
             is NexaCommand.SetAlarm -> setAlarm(command.hour, command.minute, command.label)
@@ -724,9 +776,9 @@ class MainActivity : AppCompatActivity() {
             is NexaCommand.WhatDay -> respond(whatDayText())
             is NexaCommand.Help -> respond(
                 helpText(),
-                speakText = "Eu controlo a TV, abro aplicativos, ligo para contatos, " +
-                    "marco alarme e timer, pesquiso na internet e no YouTube e digo " +
-                    "a hora e a data. A lista completa está na tela."
+                speakText = "Eu controlo a TV e o celular: lanterna, volume, brilho, bateria, " +
+                    "aplicativos, contatos, alarme, timer, mídia, mapas e pesquisas. " +
+                    "A lista completa está na tela."
             )
             is NexaCommand.Unknown -> {
                 registerUnknown(command.original.ifBlank { raw })
@@ -792,9 +844,12 @@ class MainActivity : AppCompatActivity() {
     private fun helpText(): String = """
         O que eu sei fazer:
         • TV: “liga/desliga a TV”, “aumenta/diminui o volume”, “volume 20”, “silencia a TV”, “canal para cima/baixo”, “abre a Netflix/YouTube/Prime na TV”, “tela inicial da TV”, “volta na TV”, “pausa/continua na TV”.
-        • Celular: “abre o WhatsApp” (qualquer app pelo nome), “liga para Maria”.
+        • Celular: “abre o WhatsApp”, “liga para Maria”, “manda sms pra Maria dizendo chego já”, “pesquisa contato Maria”, “quais aplicativos instalados”, “desinstala o aplicativo X”.
+        • Aparelho: “liga/desliga a lanterna”, “aumenta o volume do celular”, “aumenta o brilho”, “quanto tem de bateria”, “modo vibração”, “não perturbe”, “abre o Wi-Fi/Bluetooth”.
+        • Mídia: “toca música”, “pausa a música”, “próxima música”, “música anterior”.
         • Tempo: “alarme para as 7 e meia”, “timer de 10 minutos”, “que horas são”, “que dia é hoje”.
-        • Busca: “pesquisa receita de bolo”, “procura no YouTube música ao vivo”.
+        • Busca e mapas: “pesquisa receita de bolo”, “procura no YouTube música ao vivo”, “rota para o centro”, “onde estou”.
+        • Sistema: “quanto espaço livre”, “informações do aparelho”, “quais sensores”, “abre as permissões”.
     """.trimIndent()
 
     // ---- abrir app pelo nome ------------------------------------------------
@@ -817,6 +872,11 @@ class MainActivity : AppCompatActivity() {
                 Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI
             )
             "galeria", "fotos" -> Intent(Intent.ACTION_VIEW).setType("image/*")
+            "navegador", "internet", "chrome" -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))
+            "play store", "loja", "google play" -> Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q="))
+            "arquivos", "gerenciador de arquivos", "meus arquivos" -> Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+            "mapas", "google maps", "mapa" -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))
+            "alarme", "despertador" -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
             else -> null
         }
         if (systemIntent != null) {
@@ -878,19 +938,102 @@ class MainActivity : AppCompatActivity() {
 
     // ---- ligar para contato ---------------------------------------------------
 
-    private fun requestCallContact(name: String) {
+    private fun requestCallContact(name: String) = requestContact(name, "call", null)
+
+    private fun requestContact(name: String, action: String, smsMessage: String?) {
         if (name.isBlank()) {
-            respond("Para quem você quer ligar?")
+            respond("Para quem?")
             return
         }
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             pendingCallName = name
+            pendingContactAction = action
+            pendingSmsMessage = smsMessage
             requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQ_READ_CONTACTS)
             return
         }
-        callContact(name)
+        when (action) {
+            "sms" -> sendSmsToContact(name, smsMessage)
+            "search" -> searchContact(name)
+            else -> callContact(name)
+        }
+    }
+
+    /** Procura contato (nome, número, id) fora da main thread e devolve na UI. */
+    private fun lookupContact(name: String, done: (String?, String?, Long?) -> Unit) {
+        val wanted = CommandParser.normalize(name)
+        Thread {
+            var exact: Triple<String, String, Long>? = null
+            var partial: Triple<String, String, Long>? = null
+            try {
+                contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                        ContactsContract.CommonDataKinds.Phone.CONTACT_ID
+                    ), null, null, null
+                )?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    val numberIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    val idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+                    while (cursor.moveToNext()) {
+                        val displayName = cursor.getString(nameIdx) ?: continue
+                        val number = cursor.getString(numberIdx) ?: continue
+                        val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
+                        val normalized = CommandParser.normalize(displayName)
+                        when {
+                            normalized == wanted -> { exact = Triple(displayName, number, id); break }
+                            partial == null && (normalized.contains(wanted) || wanted.contains(normalized)) ->
+                                partial = Triple(displayName, number, id)
+                        }
+                    }
+                }
+            } catch (_: SecurityException) {
+            }
+            val found = exact ?: partial
+            runOnUiThread { done(found?.first, found?.second, found?.third) }
+        }.start()
+    }
+
+    private fun sendSmsToContact(name: String, message: String?) {
+        lookupContact(name) { foundName, number, _ ->
+            if (number == null || foundName == null) {
+                respond("Não achei “${name.trim()}” nos seus contatos para mandar SMS.")
+            } else {
+                try {
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number"))
+                    if (!message.isNullOrBlank()) intent.putExtra("sms_body", message)
+                    startActivity(intent)
+                    respond("Abrindo a mensagem para $foundName" +
+                        (message?.let { " com o texto pronto. É só tocar em enviar." } ?: "."))
+                } catch (_: ActivityNotFoundException) {
+                    respond("Não achei um aplicativo de mensagens neste aparelho.")
+                }
+            }
+        }
+    }
+
+    private fun searchContact(name: String) {
+        lookupContact(name) { foundName, number, id ->
+            if (foundName == null) {
+                respond("Não achei “${name.trim()}” nos seus contatos.")
+            } else {
+                var opened = false
+                if (id != null && id > 0) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, id.toString())))
+                        opened = true
+                    } catch (_: ActivityNotFoundException) {
+                    }
+                }
+                respond("Achei $foundName" + (number?.let { ", número $it" } ?: "") +
+                    if (opened) ". Abrindo o contato." else ".")
+            }
+        }
     }
 
     private fun callContact(name: String) {
@@ -960,41 +1103,58 @@ class MainActivity : AppCompatActivity() {
     // ---- alarme / timer -------------------------------------------------------
 
     private fun setAlarm(hour: Int, minute: Int, label: String?) {
-        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+        // ACTION_SET_ALARM exige com.android.alarm.permission.SET_ALARM no
+        // manifest (faltava na v1: o relógio recusava com SecurityException
+        // e nada acontecia). Com a permissão, EXTRA_SKIP_UI cria direto;
+        // se o relógio do fabricante recusar o modo silencioso, abre a tela
+        // dele já preenchida em vez de falhar calado.
+        val time = "%02d:%02d".format(hour, minute)
+        fun buildIntent(skipUi: Boolean) = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour)
             putExtra(AlarmClock.EXTRA_MINUTES, minute)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
+            putExtra(AlarmClock.EXTRA_VIBRATE, true)
             if (!label.isNullOrBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
         }
-        val time = "%02d:%02d".format(hour, minute)
         try {
-            if (intent.resolveActivity(packageManager) == null) {
-                respond("Nenhum aplicativo de relógio aceitou criar o alarme das $time.")
-                return
-            }
-            startActivity(intent)
+            startActivity(buildIntent(skipUi = true))
             respond("Alarme marcado para as $time" + (label?.let { " — $it" } ?: "") + ".")
+        } catch (e: SecurityException) {
+            try {
+                startActivity(buildIntent(skipUi = false))
+                respond("Abri o relógio com o alarme das $time preenchido. Confirme lá para salvar.")
+            } catch (_: Exception) {
+                respond("Não consegui criar o alarme das $time: o aplicativo de relógio recusou. " +
+                    "Verifique se o Nexa está atualizado e tente pelo relógio.")
+            }
         } catch (_: ActivityNotFoundException) {
-            respond("Nenhum aplicativo de relógio aceitou criar o alarme das $time.")
+            respond("Não achei um aplicativo de relógio neste aparelho para criar o alarme das $time.")
+        } catch (e: Exception) {
+            respond("Não consegui criar o alarme das $time (${e.message ?: "erro desconhecido"}).")
         }
     }
 
     private fun setTimer(seconds: Int, label: String?) {
-        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+        val description = describeDuration(seconds)
+        fun buildIntent(skipUi: Boolean) = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, seconds)
-            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
             if (!label.isNullOrBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
         }
-        val description = describeDuration(seconds)
         try {
-            if (intent.resolveActivity(packageManager) == null) {
-                respond("Nenhum aplicativo de relógio aceitou criar o timer de $description.")
-                return
-            }
-            startActivity(intent)
+            startActivity(buildIntent(skipUi = true))
             respond("Timer de $description iniciado" + (label?.let { " — $it" } ?: "") + ".")
+        } catch (e: SecurityException) {
+            try {
+                startActivity(buildIntent(skipUi = false))
+                respond("Abri o relógio com o timer de $description preenchido. Confirme lá para iniciar.")
+            } catch (_: Exception) {
+                respond("Não consegui criar o timer de $description: o aplicativo de relógio recusou.")
+            }
         } catch (_: ActivityNotFoundException) {
-            respond("Nenhum aplicativo de relógio aceitou criar o timer de $description.")
+            respond("Não achei um aplicativo de relógio neste aparelho para o timer de $description.")
+        } catch (e: Exception) {
+            respond("Não consegui criar o timer de $description (${e.message ?: "erro desconhecido"}).")
         }
     }
 
@@ -1010,6 +1170,426 @@ class MainActivity : AppCompatActivity() {
         }
         return parts.joinToString(" e ")
     }
+
+
+    // ---- celular / Android ----------------------------------------------------
+
+    private fun audioManager(): AudioManager =
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private fun phoneVolume(command: NexaCommand.PhoneVolume) {
+        val audio = audioManager()
+        val stream = if (command.stream == "ring") AudioManager.STREAM_RING else AudioManager.STREAM_MUSIC
+        val label = if (command.stream == "ring") "toque" else "mídia"
+        try {
+            val max = audio.getStreamMaxVolume(stream)
+            val current = audio.getStreamVolume(stream)
+            val target = when {
+                command.setPercent != null -> (max * command.setPercent / 100.0).toInt()
+                command.deltaSteps != null -> current + command.deltaSteps
+                else -> current
+            }.coerceIn(0, max)
+            audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI)
+            val percent = if (max > 0) target * 100 / max else 0
+            respond("Volume de $label do celular em $percent por cento.")
+        } catch (e: SecurityException) {
+            respond("O Android não deixou mexer no volume agora, provavelmente pelo modo não perturbe.")
+        } catch (e: Exception) {
+            respond("Não consegui mexer no volume do celular (${e.message ?: "erro"}).")
+        }
+    }
+
+    private fun phoneMute() {
+        try {
+            val audio = audioManager()
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+            respond("Celular no mudo para mídia. Para voltar, peça para aumentar o volume do celular.")
+        } catch (e: Exception) {
+            respond("Não consegui silenciar o celular (${e.message ?: "erro"}).")
+        }
+    }
+
+    private fun setFlashlight(turnOn: Boolean?) {
+        try {
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (cameraId == null) {
+                respond("Este aparelho não tem lanterna acessível para o Nexa.")
+                return
+            }
+            val target = turnOn ?: !flashlightOn
+            manager.setTorchMode(cameraId, target)
+            flashlightOn = target
+            respond(if (target) "Lanterna ligada." else "Lanterna desligada.")
+        } catch (e: Exception) {
+            respond("Não consegui mexer na lanterna (${e.message ?: "erro"}). " +
+                "Veja se a câmera não está em uso por outro aplicativo.")
+        }
+    }
+
+    private fun setBrightness(command: NexaCommand.Brightness) {
+        if (!Settings.System.canWrite(this)) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:$packageName")))
+                respond("Para mexer no brilho, o Android pede uma permissão especial. " +
+                    "Abri a tela: permita o Nexa alterar configurações do sistema e peça de novo.")
+            } catch (_: ActivityNotFoundException) {
+                respond("Não consegui abrir a tela de permissão do brilho.")
+            }
+            return
+        }
+        try {
+            val current = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val percentNow = current * 100 / 255
+            val percent = when {
+                command.setPercent != null -> command.setPercent
+                command.deltaPercent != null -> percentNow + command.deltaPercent
+                else -> percentNow
+            }.coerceIn(1, 100)
+            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, percent * 255 / 100)
+            respond("Brilho em $percent por cento.")
+        } catch (e: Exception) {
+            respond("Não consegui mexer no brilho (${e.message ?: "erro"}).")
+        }
+    }
+
+    private fun batteryText(): String {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return "Não consegui ler a bateria agora."
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
+        val temp = if (tempTenths > 0) " Temperatura da bateria: ${tempTenths / 10} graus." else ""
+        return if (percent >= 0) {
+            "Bateria em $percent por cento" +
+                (if (charging) ", carregando." else ", sem carregar.") + temp
+        } else "Não consegui ler o nível da bateria."
+    }
+
+    private fun openSettingsScreen(screen: String) {
+        val (action, spoken) = when (screen) {
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS to "configurações de Wi-Fi"
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS to "configurações de Bluetooth"
+            "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS to "modo avião"
+            "battery_saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS to "economia de bateria"
+            "hotspot" -> Settings.ACTION_WIRELESS_SETTINGS to "rede e ponto de acesso"
+            "nfc" -> Settings.ACTION_NFC_SETTINGS to "NFC"
+            "location_settings" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS to "localização"
+            "permissions" -> Settings.ACTION_APPLICATION_SETTINGS to "aplicativos e permissões"
+            "security" -> Settings.ACTION_SECURITY_SETTINGS to "segurança"
+            "system_update" -> "android.settings.SYSTEM_UPDATE_SETTINGS" to "atualização do sistema"
+            "notifications" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS to "notificações"
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS to "tela"
+            "sound" -> Settings.ACTION_SOUND_SETTINGS to "som"
+            "storage_settings" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS to "armazenamento"
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS to "bateria"
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS to "acessibilidade"
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS to "aplicativos"
+            else -> Settings.ACTION_SETTINGS to "configurações"
+        }
+        try {
+            startActivity(Intent(action))
+            val note = when (screen) {
+                "wifi", "bluetooth", "airplane", "nfc", "hotspot" ->
+                    " O Android não deixa aplicativo comum ligar e desligar isso direto, então abri a tela para você tocar."
+                else -> ""
+            }
+            respond("Abrindo $spoken.$note")
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+                respond("Abri as configurações gerais; a tela de $spoken não abriu direto neste aparelho.")
+            } catch (_: ActivityNotFoundException) {
+                respond("Não consegui abrir as configurações.")
+            }
+        }
+    }
+
+    private fun setRingerMode(mode: String) {
+        val audio = audioManager()
+        val notifications = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        try {
+            when (mode) {
+                "vibrate" -> {
+                    audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                    respond("Celular no modo vibração.")
+                }
+                "silent" -> {
+                    audio.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    respond("Celular no silencioso.")
+                }
+                "normal" -> {
+                    audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    respond("Toque do celular de volta ao normal.")
+                }
+                "dnd", "dnd_off" -> {
+                    if (!notifications.isNotificationPolicyAccessGranted) {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                        respond("Para o não perturbe, o Android pede acesso especial. " +
+                            "Abri a tela: conceda ao Nexa e peça de novo.")
+                    } else {
+                        notifications.setInterruptionFilter(
+                            if (mode == "dnd") NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                            else NotificationManager.INTERRUPTION_FILTER_ALL
+                        )
+                        respond(if (mode == "dnd") "Não perturbe ativado." else "Não perturbe desativado.")
+                    }
+                }
+            }
+        } catch (e: SecurityException) {
+            respond("O Android não deixou mudar esse modo agora. Abrindo o som nas configurações.")
+            openSettingsScreen("sound")
+        } catch (e: Exception) {
+            respond("Não consegui mudar o modo do celular (${e.message ?: "erro"}).")
+        }
+    }
+
+    private fun launcherApps(): List<Pair<String, String>> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return try {
+            packageManager.queryIntentActivities(intent, 0)
+                .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+                .distinctBy { it.second }
+                .sortedBy { CommandParser.normalize(it.first) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun listApps() {
+        Thread {
+            val apps = launcherApps()
+            runOnUiThread {
+                if (apps.isEmpty()) {
+                    respond("Não consegui listar os aplicativos.")
+                } else {
+                    val shown = apps.take(30).joinToString(", ") { it.first }
+                    respond(
+                        "Você tem ${apps.size} aplicativos que abrem pela tela inicial. " +
+                            "Alguns: $shown" + if (apps.size > 30) " e mais ${apps.size - 30}." else ".",
+                        speakText = "Você tem ${apps.size} aplicativos. A lista está na tela."
+                    )
+                }
+            }
+        }.start()
+    }
+
+    private fun uninstallApp(name: String) {
+        val wanted = CommandParser.normalize(name)
+        Thread {
+            val apps = launcherApps()
+            val found = apps.firstOrNull { CommandParser.normalize(it.first) == wanted }
+                ?: apps.firstOrNull { CommandParser.normalize(it.first).contains(wanted) }
+            runOnUiThread {
+                if (found == null) {
+                    respond("Não achei o aplicativo “${name.trim()}” para desinstalar.")
+                } else {
+                    try {
+                        startActivity(Intent(Intent.ACTION_DELETE,
+                            Uri.parse("package:${found.second}")))
+                        respond("Abrindo a desinstalação do ${found.first}. Confirme na tela do Android.")
+                    } catch (_: ActivityNotFoundException) {
+                        respond("Não consegui abrir a desinstalação do ${found.first}.")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun mediaControl(action: String) {
+        val keyCode = when (action) {
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "ff" -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+            "rw" -> KeyEvent.KEYCODE_MEDIA_REWIND
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        try {
+            val audio = audioManager()
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            respond(when (action) {
+                "play" -> "Tocando a mídia do celular."
+                "pause" -> "Mídia do celular pausada."
+                "next" -> "Próxima música."
+                "previous" -> "Música anterior."
+                "ff" -> "Avançando o áudio."
+                "rw" -> "Retrocedendo o áudio."
+                else -> "Comando de mídia enviado."
+            })
+        } catch (e: Exception) {
+            respond("Não consegui controlar a mídia (${e.message ?: "erro"}). " +
+                "Abra um aplicativo de música primeiro.")
+        }
+    }
+
+    private fun openNotificationPanel(quickSettings: Boolean) {
+        // Sem acessibilidade, abrir o painel é API interna; tentamos e,
+        // se o aparelho recusar, dizemos a verdade em vez de fingir.
+        try {
+            val service = getSystemService("statusbar")
+            val methodName = if (quickSettings) "expandSettingsPanel" else "expandNotificationsPanel"
+            val method = service.javaClass.getMethod(methodName)
+            method.isAccessible = true
+            method.invoke(service)
+            respond(if (quickSettings) "Abrindo as configurações rápidas." else "Abrindo as notificações.")
+        } catch (_: Exception) {
+            respond("O Android não deixa aplicativo comum abrir " +
+                (if (quickSettings) "as configurações rápidas" else "o painel de notificações") +
+                " sem o serviço de acessibilidade. Isso fica para a fase da acessibilidade.")
+        }
+    }
+
+    private fun darkMode(enabled: Boolean?) {
+        // Tema do sistema não é alternável por app comum nas versões novas.
+        openSettingsScreen("display")
+        respond("Abri as configurações de tela para o modo " +
+            (if (enabled == true) "escuro" else "claro") +
+            ". O Android não deixa aplicativo comum trocar o tema do sistema direto.")
+    }
+
+    private fun openFiles() {
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW).setDataAndType(
+                Uri.parse("content://com.android.externalstorage.documents/root/primary"),
+                "vnd.android.document/root"
+            ),
+            Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+        )
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                respond("Abrindo os arquivos.")
+                return
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        respond("Não achei um gerenciador de arquivos neste aparelho.")
+    }
+
+    private fun storageText(): String {
+        return try {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val freeGb = stat.availableBytes / 1_000_000_000.0
+            val totalGb = stat.totalBytes / 1_000_000_000.0
+            "Armazenamento: %.1f GB livres de %.1f GB.".format(Locale("pt", "BR"), freeGb, totalGb)
+        } catch (_: Exception) {
+            "Não consegui ler o armazenamento agora."
+        }
+    }
+
+    private fun openMaps(query: String?) {
+        val uri = if (query.isNullOrBlank()) "geo:0,0" else "geo:0,0?q=" + Uri.encode(query)
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+            respond(if (query.isNullOrBlank()) "Abrindo os mapas." else "Abrindo os mapas em $query.")
+        } catch (_: ActivityNotFoundException) {
+            respond("Não achei um aplicativo de mapas neste aparelho.")
+        }
+    }
+
+    private fun routeTo(destination: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("google.navigation:q=" + Uri.encode(destination))))
+            respond("Traçando rota para $destination.")
+        } catch (_: ActivityNotFoundException) {
+            openMaps(destination)
+        }
+    }
+
+    private fun requestCurrentLocation() {
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            requestPermissions(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                REQ_LOCATION
+            )
+            respond("Preciso da permissão de localização para dizer onde você está.", record = false)
+            return
+        }
+        currentLocation()
+    }
+
+    private fun currentLocation() {
+        try {
+            val manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER)
+            var best: android.location.Location? = null
+            for (provider in providers) {
+                try {
+                    val loc = manager.getLastKnownLocation(provider) ?: continue
+                    if (best == null || loc.time > best.time) best = loc
+                } catch (_: SecurityException) {
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            val location = best
+            if (location == null) {
+                respond("Ainda não tenho uma localização recente. Abra os mapas um instante e peça de novo.")
+                return
+            }
+            Thread {
+                var address: String? = null
+                try {
+                    @Suppress("DEPRECATION")
+                    val results = Geocoder(this, Locale("pt", "BR"))
+                        .getFromLocation(location.latitude, location.longitude, 1)
+                    val first = results?.firstOrNull()
+                    if (first != null) {
+                        address = listOfNotNull(first.thoroughfare, first.subLocality, first.locality)
+                            .distinct().joinToString(", ").ifEmpty { null }
+                    }
+                } catch (_: Exception) {
+                }
+                runOnUiThread {
+                    respond(
+                        if (address != null) "Você está perto de $address."
+                        else "Sua localização aproximada é %.5f, %.5f.".format(
+                            Locale.US, location.latitude, location.longitude)
+                    )
+                }
+            }.start()
+        } catch (e: SecurityException) {
+            respond("Sem permissão de localização eu não consigo dizer onde você está.")
+        } catch (e: Exception) {
+            respond("Não consegui consultar a localização (${e.message ?: "erro"}).")
+        }
+    }
+
+    private fun deviceInfoText(): String {
+        val android = Build.VERSION.RELEASE ?: "?"
+        return "Este é um ${Build.MANUFACTURER} ${Build.MODEL}, Android $android. " +
+            batteryText() + " " + storageText()
+    }
+
+    private fun sensorsText(): String {
+        return try {
+            val manager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            val names = manager.getSensorList(Sensor.TYPE_ALL)
+                .map { it.name }.distinct()
+            if (names.isEmpty()) "Não achei sensores neste aparelho."
+            else "Este aparelho tem ${names.size} sensores. Alguns: " +
+                names.take(12).joinToString(", ") + "."
+        } catch (e: Exception) {
+            "Não consegui listar os sensores (${e.message ?: "erro"})."
+        }
+    }
+
 
     // ---- buscas ---------------------------------------------------------------
 

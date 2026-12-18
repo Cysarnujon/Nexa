@@ -48,6 +48,29 @@ sealed class NexaCommand {
     data class SetTimer(val seconds: Int, val label: String?) : NexaCommand()
     data class WebSearch(val query: String) : NexaCommand()
     data class YoutubeSearch(val query: String) : NexaCommand()
+    // Celular / Android (v2). Volume sem qualificador continua sendo TV por
+    // compatibilidade; celular exige "do celular/da mídia/do toque" etc.
+    data class PhoneVolume(val stream: String, val deltaSteps: Int?, val setPercent: Int?) : NexaCommand()
+    object PhoneMute : NexaCommand()
+    data class Flashlight(val turnOn: Boolean?) : NexaCommand()
+    data class Brightness(val deltaPercent: Int?, val setPercent: Int?) : NexaCommand()
+    object BatteryInfo : NexaCommand()
+    data class OpenSettings(val screen: String) : NexaCommand()
+    data class RingerMode(val mode: String) : NexaCommand() // normal|vibrate|silent|dnd|dnd_off
+    object ListApps : NexaCommand()
+    data class UninstallApp(val name: String) : NexaCommand()
+    data class SendSms(val name: String, val message: String?) : NexaCommand()
+    data class SearchContact(val name: String) : NexaCommand()
+    data class MediaControl(val action: String) : NexaCommand() // play|pause|next|previous|ff|rw
+    data class NotificationPanel(val quickSettings: Boolean) : NexaCommand()
+    data class DarkMode(val enabled: Boolean?) : NexaCommand()
+    object OpenFiles : NexaCommand()
+    object StorageInfo : NexaCommand()
+    data class OpenMaps(val query: String?) : NexaCommand()
+    data class RouteTo(val destination: String) : NexaCommand()
+    object CurrentLocation : NexaCommand()
+    object DeviceInfo : NexaCommand()
+    object SensorsInfo : NexaCommand()
     object WhatTime : NexaCommand()
     object WhatDate : NexaCommand()
     object WhatDay : NexaCommand()
@@ -77,6 +100,7 @@ object CommandParser {
         if (text.isEmpty()) return NexaCommand.Unknown(raw)
 
         parseInfo(text)?.let { return it }
+        parsePhone(text, raw)?.let { return it }
         parseSearch(text, raw)?.let { return it }
         parseTvApp(text, raw)?.let { return it }
         if (isAlarmTrigger(text)) return parseAlarm(text) ?: NexaCommand.Unknown(raw)
@@ -224,6 +248,200 @@ object CommandParser {
         if (rest.isEmpty()) return NexaCommand.Unknown(raw)
         val query = rest.joinToString(" ")
         return if (youtube) NexaCommand.YoutubeSearch(query) else NexaCommand.WebSearch(query)
+    }
+
+
+    // ------------------------------------------------------------- celular
+
+    private fun parsePhone(text: String, raw: String): NexaCommand? {
+        val tokens = text.split(' ')
+        // Frases da TV continuam no parser da TV ("home da tv", "volume da tv").
+        if ("tv" in tokens || "televisao" in tokens) return null
+        fun has(vararg words: String) = words.any { it in tokens }
+        fun phrase(vararg phrases: String) = phrases.any { text == it || text.contains(it) }
+
+        // Contato antes de busca web: "pesquisa contato Maria".
+        Regex("""^(pesquisa|pesquisar|procura|procurar|busca|buscar) (o |a )?(contato )?(de |da |do )?(.+)$""")
+            .matchEntire(text)?.takeIf { "contato" in tokens }?.let {
+                val name = stripLeadingWords(it.groupValues.last().split(' '), setOf("o","a","meu","minha"))
+                if (name.isNotEmpty()) return NexaCommand.SearchContact(name.joinToString(" "))
+            }
+        Regex("""^(mostra|mostrar|abre|abrir) (o |a )?contato (de |da |do )?(.+)$""").matchEntire(text)?.let {
+            val name = stripLeadingWords(it.groupValues.last().split(' '), setOf("o","a","meu","minha"))
+            if (name.isNotEmpty()) return NexaCommand.SearchContact(name.joinToString(" "))
+        }
+
+        // SMS: "manda sms pra Maria dizendo chego já" / "envia mensagem para João: oi"
+        Regex("""^(manda|mandar|mande|envia|enviar|envie) (um |uma )?(sms|mensagem) (pra|para|pro) (.+?)( dizendo| falando| com a mensagem| com o texto| que) (.+)$""")
+            .matchEntire(text)?.let {
+                val name = stripLeadingWords(it.groupValues[5].split(' '), setOf("o","a","meu","minha"))
+                if (name.isNotEmpty()) return NexaCommand.SendSms(name.joinToString(" "), it.groupValues[7])
+            }
+        Regex("""^(manda|mandar|mande|envia|enviar|envie) (um |uma )?(sms|mensagem) (pra|para|pro) (.+)$""")
+            .matchEntire(text)?.let {
+                val name = stripLeadingWords(it.groupValues[5].split(' '), setOf("o","a","meu","minha"))
+                if (name.isNotEmpty()) return NexaCommand.SendSms(name.joinToString(" "), null)
+            }
+
+        // Lanterna.
+        if (has("lanterna")) {
+            return when {
+                phrase("desliga", "desligar", "apaga", "apagar", "fecha") -> NexaCommand.Flashlight(false)
+                phrase("liga", "ligar", "acende", "acender", "abre", "ativa") -> NexaCommand.Flashlight(true)
+                else -> NexaCommand.Flashlight(null)
+            }
+        }
+
+        // Bateria / carregamento.
+        if (has("bateria") && phrase("nivel", "quanto", "como esta", "estado", "carregando", "carga", "bateria")) {
+            if (phrase("economia de bateria")) return NexaCommand.OpenSettings("battery_saver")
+            return NexaCommand.BatteryInfo
+        }
+        if (phrase("esta carregando", "ta carregando", "carregando o celular")) return NexaCommand.BatteryInfo
+
+        // Brilho.
+        if (has("brilho")) {
+            val n = firstNumber(tokens)
+            return when {
+                phrase("maximo") -> NexaCommand.Brightness(null, 100)
+                phrase("minimo") -> NexaCommand.Brightness(null, 5)
+                n != null && phrase("para", "pra", "em", "no", "a") && tokens.first() !in setOf("aumenta","diminui","abaixa","sobe","desce") ->
+                    if (n in 0..100) NexaCommand.Brightness(null, n) else NexaCommand.Unknown(raw)
+                phrase("aumenta", "aumentar", "sobe", "subir", "mais brilho") ->
+                    NexaCommand.Brightness((n ?: 20).coerceIn(1,100), null)
+                phrase("diminui", "diminuir", "abaixa", "abaixar", "desce", "menos brilho") ->
+                    NexaCommand.Brightness(-(n ?: 20).coerceIn(1,100), null)
+                n != null && n in 0..100 -> NexaCommand.Brightness(null, n)
+                else -> NexaCommand.Unknown(raw)
+            }
+        }
+
+        // Volume do celular (qualificado). Sem qualificador continua TV.
+        val phoneVolume = phrase("volume do celular", "volume da midia", "volume de midia", "volume do toque",
+            "volume da chamada", "volume do telefone", "som do celular", "volume do aparelho")
+        if (phoneVolume || (has("volume") && has("celular"))) {
+            val stream = when {
+                has("toque", "chamada", "telefone") && !has("celular") -> "ring"
+                has("midia") -> "media"
+                else -> "media"
+            }
+            val n = firstNumber(tokens)
+            return when {
+                phrase("mudo", "silencia") -> NexaCommand.PhoneMute
+                phrase("maximo") -> NexaCommand.PhoneVolume(stream, null, 100)
+                n != null && phrase("para", "pra", "em", "no") && tokens.first() !in setOf("aumenta","diminui","abaixa","sobe","desce") ->
+                    if (n in 0..100) NexaCommand.PhoneVolume(stream, null, n) else NexaCommand.Unknown(raw)
+                phrase("aumenta", "aumentar", "sobe", "subir", "mais alto") ->
+                    NexaCommand.PhoneVolume(stream, (n ?: 1).coerceIn(1,20), null)
+                phrase("diminui", "diminuir", "abaixa", "abaixar", "desce", "mais baixo") ->
+                    NexaCommand.PhoneVolume(stream, -(n ?: 1).coerceIn(1,20), null)
+                n != null && n in 0..100 -> NexaCommand.PhoneVolume(stream, null, n)
+                else -> NexaCommand.Unknown(raw)
+            }
+        }
+        if (phrase("silencia o celular", "celular no mudo", "coloca o celular no mudo")) return NexaCommand.PhoneMute
+
+        // Modos de toque / não perturbe.
+        if (phrase("modo vibracao", "ativa a vibracao", "ativar vibracao", "coloca no vibrar", "modo vibrar"))
+            return NexaCommand.RingerMode("vibrate")
+        if (phrase("modo silencioso", "ativa o silencioso", "celular silencioso"))
+            return NexaCommand.RingerMode("silent")
+        if (phrase("modo normal de toque", "tira do silencioso", "sai do silencioso", "volume normal do toque"))
+            return NexaCommand.RingerMode("normal")
+        if (phrase("desativa o nao perturbe", "desligar nao perturbe", "desliga o nao perturbe", "tira o nao perturbe"))
+            return NexaCommand.RingerMode("dnd_off")
+        if (phrase("nao perturbe", "modo nao perturbe")) return NexaCommand.RingerMode("dnd")
+
+        if (phrase("configuracoes rapidas", "painel rapido", "ajustes rapidos"))
+            return NexaCommand.NotificationPanel(true)
+        if (phrase("painel de notificacoes", "abre as notificacoes", "mostra as notificacoes", "mostrar notificacoes"))
+            return NexaCommand.NotificationPanel(false)
+
+        // Telas de configurações / conectividade (abrir a tela; alternar direto é bloqueado).
+        val settingsScreens = listOf(
+            listOf("wi fi", "wifi", "rede sem fio") to "wifi",
+            listOf("bluetooth") to "bluetooth",
+            listOf("modo aviao", "aviao") to "airplane",
+            listOf("economia de bateria", "poupanca de bateria") to "battery_saver",
+            listOf("ponto de acesso", "roteador", "compartilhar internet", "hotspot") to "hotspot",
+            listOf("nfc") to "nfc",
+            listOf("localizacao", "gps") to "location_settings",
+            listOf("permissoes") to "permissions",
+            listOf("seguranca") to "security",
+            listOf("atualizacoes", "atualizacao do sistema", "verificar atualizacoes") to "system_update",
+            listOf("notificacoes") to "notifications",
+            listOf("tela", "display") to "display",
+            listOf("som", "audio") to "sound",
+            listOf("armazenamento") to "storage_settings",
+            listOf("bateria") to "battery",
+            listOf("acessibilidade") to "accessibility",
+            listOf("aplicativos", "apps") to "apps"
+        )
+        val settingsVerb = tokens.first() in setOf("abre","abrir","abra","mostra","mostrar","vai","ativa","ativar","desativa","desativar","liga","desliga","conecta","desconecta","verifica","verificar") ||
+            phrase("configuracoes de", "configuracao de", "tela de")
+        if (settingsVerb) {
+            for ((keys, screen) in settingsScreens) {
+                if (keys.any { text.contains(it) }) {
+                    // "abre o bluetooth" pode ser app; aqui tratamos como tela do sistema.
+                    return NexaCommand.OpenSettings(screen)
+                }
+            }
+        }
+
+        // Apps instalados / desinstalar.
+        if (phrase("quais aplicativos", "quais apps", "lista de aplicativos", "lista os aplicativos", "listar aplicativos",
+                "aplicativos instalados", "apps instalados", "mostra os aplicativos", "mostrar aplicativos"))
+            return NexaCommand.ListApps
+        Regex("""^(desinstala|desinstalar|desinstale|remove|remover) (o |a |os |as )?(aplicativo |app )?(.+)$""")
+            .matchEntire(text)?.let {
+                val name = stripLeadingWords(it.groupValues.last().split(' '), setOf("o","a"))
+                if (name.isNotEmpty()) return NexaCommand.UninstallApp(name.joinToString(" "))
+            }
+
+        // Mídia do celular (explícito; pausa/play sozinhos continuam TV).
+        if (phrase("proxima musica", "proxima faixa", "pula a musica", "pular musica", "passa a musica"))
+            return NexaCommand.MediaControl("next")
+        if (phrase("musica anterior", "faixa anterior", "volta a musica", "musica passada"))
+            return NexaCommand.MediaControl("previous")
+        if (phrase("pausa a musica", "pausar a musica", "pausa o audio", "para a musica"))
+            return NexaCommand.MediaControl("pause")
+        if (phrase("reproduz musica", "reproduzir musica", "toca musica", "tocar musica", "continua a musica", "da play na musica", "play na musica"))
+            return NexaCommand.MediaControl("play")
+        if (phrase("avanca o audio", "avancar audio", "avanca a musica")) return NexaCommand.MediaControl("ff")
+        if (phrase("retrocede o audio", "retroceder audio", "volta o audio")) return NexaCommand.MediaControl("rw")
+
+        // Painéis / tema.
+        if (phrase("configuracoes rapidas", "painel rapido", "ajustes rapidos"))
+            return NexaCommand.NotificationPanel(true)
+        if (phrase("painel de notificacoes", "abre as notificacoes", "mostra as notificacoes", "mostrar notificacoes"))
+            return NexaCommand.NotificationPanel(false)
+        if (phrase("modo escuro", "tema escuro", "modo noturno")) return NexaCommand.DarkMode(true)
+        if (phrase("modo claro", "tema claro")) return NexaCommand.DarkMode(false)
+
+        // Arquivos / armazenamento.
+        if (phrase("quanto de armazenamento", "espaco livre", "armazenamento disponivel", "quanto espaco", "memoria livre"))
+            return NexaCommand.StorageInfo
+        if (phrase("gerenciador de arquivos", "abre os arquivos", "abrir arquivos", "meus arquivos"))
+            return NexaCommand.OpenFiles
+
+        // Localização / mapas / rota.
+        Regex("""^(tracar rota|traca rota|rota|como chego|me leva|navega|navegar) (para|pra|pro|ate|a) (.+)$""")
+            .matchEntire(text)?.let { return NexaCommand.RouteTo(it.groupValues.last()) }
+        Regex("""^(abre|abrir|mostra|mostrar) (o |a |os |as )?(mapas|mapa)( de| do| da| para| pra)? ?(.*)$""")
+            .matchEntire(text)?.let {
+                val q = it.groupValues.last().trim()
+                return NexaCommand.OpenMaps(q.ifEmpty { null })
+            }
+        if (phrase("onde estou", "minha localizacao", "qual minha localizacao", "qual e minha localizacao", "consultar localizacao"))
+            return NexaCommand.CurrentLocation
+
+        // Sistema / sensores.
+        if (phrase("informacoes do aparelho", "informacoes do celular", "sobre o aparelho", "sobre o celular",
+                "modelo do celular", "versao do android", "qual o android"))
+            return NexaCommand.DeviceInfo
+        if (phrase("sensores", "quais sensores", "lista de sensores")) return NexaCommand.SensorsInfo
+
+        return null
     }
 
     // -------------------------------------------------------------- app na TV

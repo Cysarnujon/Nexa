@@ -1,0 +1,169 @@
+# Comandos Android do Nexa — catálogo
+
+Lista trazida por Fernando (organizada com ajuda do ChatGPT), conferida
+comando a comando contra o que o Android permite para um aplicativo comum.
+
+Legenda:
+
+- ✅ **Implementado** — funciona nesta versão (por regra, em pt-BR).
+- 🔐 **Permissão especial / fase seguinte** — precisa de acessibilidade,
+  ouvinte de notificações, acesso especial concedido na tela do sistema,
+  ou entra numa fase posterior.
+- ⛔ **Android não permite** para aplicativo comum (sem root/ADB de
+  sistema). Nesses casos o Nexa, quando faz sentido, abre a tela do
+  sistema para o toque final ser do Fernando — e fala que fez isso.
+
+> Regra de desambiguação: "aumenta o volume" e "pausa" sozinhos continuam
+> sendo da **TV** (compatibilidade com a v1). Para o celular, diga
+> "volume do celular/da mídia/do toque" e "pausa a música".
+
+## 1. Controle do celular
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Aumentar/diminuir volume | ✅ | "volume do celular/da mídia/do toque", com passos ou porcentagem |
+| Silenciar celular | ✅ | "silencia o celular" (mídia) e "modo silencioso" (toque) |
+| Ativar vibração | ✅ | "modo vibração" |
+| Ativar modo avião | ⛔ direto / ✅ tela | Abre a tela do modo avião |
+| Ativar/desativar Wi-Fi | ⛔ direto / ✅ tela | Abre as configurações de Wi-Fi |
+| Ativar/desativar Bluetooth | ⛔ direto / ✅ tela | Abre as configurações de Bluetooth |
+| Ligar/desligar lanterna | ✅ | "liga/desliga a lanterna" |
+| Aumentar/diminuir brilho | ✅ 🔐 | Precisa conceder "alterar configurações do sistema" uma vez; o Nexa abre essa tela se faltar |
+| Ativar economia de bateria | ✅ tela | Abre a tela de economia de bateria |
+| Ver nível da bateria | ✅ | "quanto tem de bateria" (fala nível, carregamento e temperatura) |
+| Bloquear tela | 🔐 | Precisa de acessibilidade (fase seguinte) |
+| Captura de tela | 🔐 | Precisa de acessibilidade (fase seguinte) |
+| Gravar tela | 🔐 | Exige consentimento do sistema a cada gravação; fase seguinte |
+| Reiniciar / desligar celular | ⛔ | Só sistema/root |
+
+## 2. Aplicativos
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Abrir aplicativo | ✅ | Pelo nome falado |
+| Fechar aplicativo | 🔐 | Acessibilidade (fase seguinte) |
+| Alternar aplicativo / recentes | 🔐 | Acessibilidade (fase seguinte) |
+| Abrir configurações | ✅ | "abre as configurações" e telas específicas |
+| Abrir câmera / galeria / contatos / telefone / mensagens | ✅ | Atalhos do sistema |
+| Abrir navegador / Play Store | ✅ | "abre o navegador", "abre a Play Store" |
+| Desinstalar aplicativo | ✅ | Abre a tela de desinstalação; confirmação é do Fernando |
+| Consultar aplicativos instalados | ✅ | "quais aplicativos instalados" (fala a quantidade e lista na tela) |
+
+## 3. Chamadas e mensagens
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Ligar para contato | ✅ | Abre o discador preenchido (não liga sozinho) |
+| Atender / recusar / encerrar chamada | 🔐 | Acessibilidade/telefonia avançada (fase seguinte) |
+| Enviar SMS | ✅ | Abre mensagens preenchido ("manda sms pra Maria dizendo…"); envio é toque do Fernando |
+| Ler SMS | 🔐 | Permissão de SMS + fase seguinte |
+| Criar contato | ⏳ | Não nesta versão (abrir contatos funciona) |
+| Pesquisar contato | ✅ | "pesquisa contato Maria" (fala nome/número e abre) |
+| Compartilhar contato | ⏳ | Não nesta versão |
+
+## 4. Internet e conectividade
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Conectar/desconectar Wi-Fi | ⛔ direto / ✅ tela | Abre as configurações de Wi-Fi |
+| Compartilhar internet / ponto de acesso | ⛔ direto / ✅ tela | Abre a tela de rede |
+| Ativar/desativar NFC | ⛔ direto / ✅ tela | Abre a tela de NFC |
+| Conectar dispositivo Bluetooth | ✅ tela | Abre as configurações de Bluetooth |
+| Ver redes disponíveis | ✅ tela | Na tela de Wi-Fi |
+
+## 5. Áudio e mídia
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Reproduzir / pausar música | ✅ | Teclas de mídia do sistema ("toca música", "pausa a música") |
+| Próxima / anterior | ✅ | "próxima música", "música anterior" |
+| Avançar / retroceder áudio | ✅ | Teclas de avanço/retrocesso |
+| Volume da mídia +/− | ✅ | "volume da mídia" |
+| Reproduzir playlist / vídeo específicos | ⏳ | Depende do app de música; fase seguinte |
+| Ativar legendas | ⏳ | Depende do app que está tocando |
+
+## 6. Tela e navegação
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Voltar / tela inicial (celular) | 🔐 | Acessibilidade (fase seguinte). Na TV já funciona |
+| Painel de notificações / configurações rápidas | 🔐 | API interna; o Nexa tenta e avisa se o aparelho recusar. Confiável só com acessibilidade |
+| Girar tela / bloquear rotação | 🔐 | Permissão especial de configurações; fase seguinte |
+| Modo escuro / claro | ✅ tela | Abre as configurações de tela (tema do sistema não é alternável por app comum) |
+| Tamanho da fonte/tela | ✅ tela | Nas configurações de tela |
+| Dividir tela | 🔐 | Acessibilidade (fase seguinte) |
+| Não perturbe | ✅ 🔐 | Precisa conceder acesso ao não perturbe uma vez; o Nexa abre essa tela se faltar |
+
+## 7. Arquivos e armazenamento
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Abrir gerenciador de arquivos | ✅ | "abre o gerenciador de arquivos" |
+| Criar pasta/arquivo, copiar, mover, renomear, excluir, compartilhar, compactar | ⏳ | Dentro do gerenciador; automação por voz é fase seguinte (acessibilidade/escopo de armazenamento) |
+| Pesquisar arquivo | ⏳ | Fase seguinte |
+| Consultar armazenamento | ✅ | "quanto espaço livre" (fala GB livres/total) |
+
+## 8. Notificações
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Mostrar notificações | 🔐 | Painel é API interna/acessibilidade |
+| Ler / limpar / descartar / abrir notificação | 🔐 | Ouvinte de notificações (fase seguinte) |
+| Silenciar notificações | ✅ parcial | Não perturbe (com acesso concedido) |
+| Consultar recentes | 🔐 | Ouvinte de notificações (fase seguinte) |
+
+## 9. Localização e mapas
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Ativar/desativar localização | ⛔ direto / ✅ tela | Abre a tela de localização |
+| Consultar localização | ✅ 🔐 | "onde estou" (permissão de localização pedida na hora) |
+| Abrir mapas | ✅ | "abre os mapas" |
+| Traçar rota | ✅ | "rota para o centro" |
+| Compartilhar localização | ⏳ | Fase seguinte |
+| Consultar endereço | ✅ parcial | "onde estou" fala rua/bairro/cidade quando disponíveis |
+
+## 10. Segurança e privacidade
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Abrir permissões / aplicativos | ✅ | "abre as permissões" |
+| Configurações de segurança | ✅ | "abre as configurações de segurança" |
+| Ativar bloqueio de tela | ✅ tela | Nas configurações de segurança |
+| Gerenciador de senhas | ⏳ | Depende do aparelho/conta |
+| Verificar atualizações | ✅ tela | "verifica atualizações" abre a tela do sistema |
+| Dispositivos conectados | ✅ tela | Nas configurações de Bluetooth |
+
+## 11. Sensores e hardware
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Consultar sensores disponíveis | ✅ | "quais sensores" (quantidade + exemplos) |
+| Orientação / acelerômetro / giroscópio / proximidade | ⏳ | Leitura ao vivo é fase seguinte |
+| Temperatura da bateria | ✅ | Junto do nível da bateria, quando o aparelho informa |
+| Estado de carregamento / nível | ✅ | "quanto tem de bateria" |
+
+## 12. Automação
+
+| Comando | Estado | Como o Nexa faz |
+| --- | --- | --- |
+| Rotinas e sequências | ⏳ | Fase seguinte (ex.: "modo cinema" = TV + Netflix + volume) |
+| Gatilhos (Wi-Fi, Bluetooth, horário, abrir app) | ⏳ | Fase seguinte (WorkManager/AlarmManager + permissões) |
+| Atalhos e regras condicionais | ⏳ | Fase seguinte; frases não entendidas já ficam guardadas para virar regra |
+
+## 13. Avançados
+
+| Recurso | Estado |
+| --- | --- |
+| Abrir telas de configurações por Intent | ✅ usado em vários comandos |
+| Serviços em segundo plano | ⏳ fase seguinte (palavra de ativação/segurar volume) |
+| Accessibility Service | 🔐 fase seguinte (fechar/alternar app, voltar/home, ler tela, atender chamada…) |
+| Notification Listener | 🔐 fase seguinte (ler/limpar notificações) |
+| WorkManager / AlarmManager | ⏳ automações futuras; alarme/timer usam o relógio do sistema |
+| Informações do sistema | ✅ "informações do aparelho" |
+| ADB / root | ⛔ fora do desenho do Nexa (uso pessoal sem root) |
+
+## TV Philips / Android TV (já existia)
+
+✅ Ligar/desligar, volume, mudo, canal, Netflix/YouTube/Prime, home,
+voltar, pausar/continuar — por voz, com pareamento próprio do Nexa.

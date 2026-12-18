@@ -270,4 +270,77 @@ class CommandParserTest {
         assertUnknown("conta uma piada")
         assertUnknown("qual o sentido da vida")
     }
+
+    // ------------------------------------------------- celular / Android v2
+
+    @Test
+    fun alarmeCriarVariacoes() {
+        assertEquals(NexaCommand.SetAlarm(7, 0, null), parse("criar alarme para as sete"))
+        assertEquals(NexaCommand.SetAlarm(6, 30, null), parse("cria um alarme pras seis e meia"))
+        assertEquals(NexaCommand.SetAlarm(21, 15, null), parse("coloca um despertador para 21:15"))
+    }
+
+    @Test
+    fun celularBasico() {
+        assertEquals(NexaCommand.Flashlight(true), parse("liga a lanterna"))
+        assertEquals(NexaCommand.Flashlight(false), parse("desliga a lanterna"))
+        assertEquals(NexaCommand.BatteryInfo, parse("quanto tem de bateria"))
+        assertEquals(NexaCommand.BatteryInfo, parse("qual o nível da bateria"))
+        assertEquals(NexaCommand.BatteryInfo, parse("está carregando"))
+        assertEquals(NexaCommand.Brightness(20, null), parse("aumenta o brilho"))
+        assertEquals(NexaCommand.Brightness(-20, null), parse("diminui o brilho"))
+        assertEquals(NexaCommand.Brightness(null, 80), parse("brilho em 80"))
+        assertEquals(NexaCommand.PhoneVolume("media", 1, null), parse("aumenta o volume do celular"))
+        assertEquals(NexaCommand.PhoneVolume("media", -2, null), parse("diminui o volume da mídia em dois"))
+        assertEquals(NexaCommand.PhoneVolume("ring", null, 50), parse("volume do toque em 50"))
+        assertEquals(NexaCommand.PhoneMute, parse("silencia o celular"))
+        // Sem qualificador, volume continua TV (compatibilidade v1).
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("aumenta o volume"))
+    }
+
+    @Test
+    fun modosETelas() {
+        assertEquals(NexaCommand.RingerMode("vibrate"), parse("ativa o modo vibração"))
+        assertEquals(NexaCommand.RingerMode("silent"), parse("modo silencioso"))
+        assertEquals(NexaCommand.RingerMode("dnd"), parse("ativa o não perturbe"))
+        assertEquals(NexaCommand.RingerMode("dnd_off"), parse("desliga o não perturbe"))
+        assertEquals(NexaCommand.OpenSettings("wifi"), parse("abre o Wi-Fi"))
+        assertEquals(NexaCommand.OpenSettings("bluetooth"), parse("abre o bluetooth"))
+        assertEquals(NexaCommand.OpenSettings("airplane"), parse("ativa o modo avião"))
+        assertEquals(NexaCommand.OpenSettings("permissions"), parse("abre as permissões"))
+        assertEquals(NexaCommand.OpenSettings("security"), parse("abre as configurações de segurança"))
+        assertEquals(NexaCommand.OpenSettings("system_update"), parse("verifica atualizações"))
+        assertEquals(NexaCommand.DarkMode(true), parse("ativa o modo escuro"))
+        assertEquals(NexaCommand.NotificationPanel(false), parse("mostra as notificações"))
+        assertEquals(NexaCommand.NotificationPanel(true), parse("abre as configurações rápidas"))
+    }
+
+    @Test
+    fun appsContatosSmsMidia() {
+        assertEquals(NexaCommand.ListApps, parse("quais aplicativos instalados"))
+        assertEquals(NexaCommand.UninstallApp("instagram"), parse("desinstala o aplicativo Instagram"))
+        assertEquals(NexaCommand.SendSms("maria", "chego ja"), parse("manda sms pra Maria dizendo chego já"))
+        assertEquals(NexaCommand.SendSms("joao", null), parse("envia uma mensagem para João"))
+        assertEquals(NexaCommand.SearchContact("maria"), parse("pesquisa contato Maria"))
+        assertEquals(NexaCommand.MediaControl("play"), parse("toca música"))
+        assertEquals(NexaCommand.MediaControl("pause"), parse("pausa a música"))
+        assertEquals(NexaCommand.MediaControl("next"), parse("próxima música"))
+        assertEquals(NexaCommand.MediaControl("previous"), parse("música anterior"))
+        // Pausa sozinha continua TV.
+        assertEquals(NexaCommand.TvPause, parse("pausa"))
+    }
+
+    @Test
+    fun arquivosMapasSistema() {
+        assertEquals(NexaCommand.OpenFiles, parse("abre o gerenciador de arquivos"))
+        assertEquals(NexaCommand.StorageInfo, parse("quanto espaço livre tem"))
+        assertEquals(NexaCommand.OpenMaps(null), parse("abre os mapas"))
+        assertEquals(NexaCommand.RouteTo("o centro"), parse("rota para o centro"))
+        assertEquals(NexaCommand.RouteTo("a praia"), parse("como chego até a praia"))
+        assertEquals(NexaCommand.CurrentLocation, parse("onde estou"))
+        assertEquals(NexaCommand.DeviceInfo, parse("informações do aparelho"))
+        assertEquals(NexaCommand.SensorsInfo, parse("quais sensores tem"))
+        assertEquals(NexaCommand.OpenApp("play store"), parse("abre a Play Store"))
+        assertEquals(NexaCommand.OpenApp("navegador"), parse("abre o navegador"))
+    }
 }
