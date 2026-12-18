@@ -132,13 +132,15 @@ object NexaCommandLibrary {
                 NexaLibrarySubcategory(
                     "Áudio e mídia",
                     listOf(
-                        ok("Tocar música", "toca música"),
+                        ok("Tocar músicas do aparelho", "toca música", "Arquivos do aparelho, player do Nexa"),
+                        model("Tocar música/artista específico", "toca ", "Ex.: toca legião urbana"),
+                        ok("Minhas músicas", "minhas músicas", "Lista os arquivos de música"),
                         ok("Pausar a música", "pausa a música"),
                         ok("Próxima música", "próxima música"),
                         ok("Música anterior", "música anterior"),
                         ok("Avançar o áudio", "avança o áudio"),
                         ok("Retroceder o áudio", "retrocede o áudio"),
-                        soon("Reproduzir playlist/vídeo específico", "Depende do app de música"),
+                        ok("Avançar/retroceder 10s", "avança a música"),
                         soon("Ativar legendas", "Depende do app que está tocando")
                     )
                 ),
@@ -214,7 +216,31 @@ object NexaCommandLibrary {
                         ok("Desligar equipamentos", "desligar equipamentos", "TV + lanterna + música"),
                         model("Agendar rotina por voz", "todo dia às 23h modo dormir", "Troque horário e rotina"),
                         model("Executar rotina própria", "rotina ", "Complete com o nome criado na aba Rotinas"),
-                        soon("Gatilhos (Wi-Fi, Bluetooth, abrir app)", "Horário já funciona na aba Rotinas")
+                        lock("Gatilhos (fone, Wi-Fi, Bluetooth, abrir app)", "ajuda", "Configurar na aba Rotinas; precisa acessibilidade"),
+                        model("Ensinar comando", "quando eu disser ", "Ex.: quando eu disser festa, faça modo cinema")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Memória e aprendizado",
+                    listOf(
+                        model("Guardar na memória", "lembra que ", "Ex.: lembra que meu nome é Fernando"),
+                        ok("O que você lembra de mim", "o que você lembra de mim"),
+                        ok("O que conversamos ontem", "o que conversamos ontem"),
+                        ok("Continue de onde paramos", "continue de onde paramos"),
+                        model("Esquecer algo", "esqueça ", "Ex.: esqueça meu nome"),
+                        ok("Desligar a memória", "desliga a memória"),
+                        ok("Ligar a memória", "liga a memória")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Controle da voz",
+                    listOf(
+                        ok("Fale mais devagar", "fale mais devagar"),
+                        ok("Fale mais rápido", "fale mais rápido"),
+                        ok("Repita o que disse", "repita o que disse"),
+                        ok("Mude sua voz", "mude sua voz"),
+                        ok("Responda por texto", "responda por texto"),
+                        ok("Responda por voz", "responda por voz")
                     )
                 ),
                 NexaLibrarySubcategory(
@@ -280,7 +306,7 @@ object NexaCommandLibrary {
                     "Mensagens e chamadas",
                     listOf(
                         ok("Abrir o WhatsApp", "abre o whatsapp"),
-                        soon("Enviar mensagem no WhatsApp", "Via acessibilidade, fase seguinte"),
+                        model("Enviar mensagem no WhatsApp", "manda mensagem no whatsapp pra ", "Pede confirmação e abre conversa pronta"),
                         soon("Ligar pelo WhatsApp", "“Liga para …” abre o discador do celular")
                     )
                 )
@@ -294,7 +320,7 @@ object NexaCommandLibrary {
                     listOf(
                         ok("Abrir o navegador", "abre o navegador"),
                         model("Pesquisar na web", "pesquisa "),
-                        soon("Abrir site pelo endereço")
+                        model("Abrir site pelo endereço", "abre o site ", "Ex.: abre o site exemplo.com")
                     )
                 )
             )

@@ -6,7 +6,42 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v6 — automação e rotinas)
+## Estado (v7 — música, memória, aprendizado, voz e gatilhos)
+
+- ✅ **Música dos arquivos do aparelho**: "toca música", "toca
+  <nome/artista>" e "minhas músicas" reproduzem os arquivos de áudio
+  do aparelho (MediaStore) no player interno do Nexa, com fila e
+  busca por título/artista. "Pausa a música", "próxima música",
+  "música anterior" e avançar/retroceder controlam esse player (e,
+  se nada estiver tocando nele, as teclas de mídia do sistema).
+  Permissão de músicas e áudios é pedida só nesse comando.
+- ✅ **Memória contextual com privacidade** (aba 🧠 Memória): tudo
+  local, nada sai do aparelho. "Lembra que…", "o que você lembra de
+  mim?", "o que conversamos ontem?", "continue de onde paramos",
+  "esqueça <isso>", categorias (pessoal, dispositivos, preferências,
+  tarefas/projetos, conversa), ver/apagar um item/apagar tudo e
+  interruptor para desligar. Referências simples funcionam: "aumenta
+  mais" repete o último ajuste, "liga ela de novo" usa o último
+  assunto. Só fatos explícitos são aprendidos sozinhos (TV pareada,
+  rotina criada).
+- ✅ **Aprendizado de comandos**: na lista de frases não entendidas,
+  botão **Ensinar** associa a frase a uma ação da biblioteca ou a uma
+  rotina; por voz, "quando eu disser X, faça Y". Depois, falar a
+  frase executa. Aprendizados ficam na aba Memória e dá para apagar.
+- ✅ **Controle da voz**: "fale mais devagar/rápido" (velocidade
+  guardada), "repita o que disse", "responda por texto/por voz" e
+  "mude sua voz" (alterna as vozes pt-BR instaladas, se houver mais
+  de uma).
+- ✅ **Gatilhos de automação** (aba Rotinas): executar rotina ao
+  conectar o fone, entrar num Wi-Fi nomeado, conectar um Bluetooth
+  nomeado ou abrir um aplicativo. Desligados por padrão, precisam da
+  acessibilidade ligada; Wi-Fi/Bluetooth em segundo plano variam por
+  aparelho e podem atrasar.
+- ✅ **Aplicativos**: "abre o site <endereço>", "manda mensagem no
+  WhatsApp pra <nome> dizendo <texto>" (pede confirmação falada e
+  abre a conversa com o texto pronto — o envio final é toque seu,
+  nunca automático) e "fecha o aplicativo" (sai para a tela inicial;
+  o Android não deixa fechar outro app de vez).
 
 - ✅ **Home limpa**: só o botão grande **FALAR**, barra de digitar
   comando estilo chat (campo + microfone + enviar) e atalhos de comando

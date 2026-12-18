@@ -89,6 +89,28 @@ sealed class NexaCommand {
         /** Calendar.SUNDAY..SATURDAY; vazio = todo dia. */
         val days: List<Int>
     ) : NexaCommand()
+    // Música dos arquivos do aparelho (MediaStore + player interno).
+    // query null = tocar as músicas do aparelho (fila a partir da primeira).
+    data class PlayMusic(val query: String?) : NexaCommand()
+    object ListMusic : NexaCommand()
+    // Memória contextual local (categorias em NexaMemoryStore).
+    data class Remember(val text: String, val category: String) : NexaCommand()
+    object RecallMemory : NexaCommand()
+    object YesterdayConversation : NexaCommand()
+    object ContinueLast : NexaCommand()
+    data class ForgetMemory(val query: String) : NexaCommand()
+    data class MemoryToggle(val enabled: Boolean) : NexaCommand()
+    // Aprendizado: "quando eu disser X, faça Y".
+    data class LearnCommand(val phrase: String, val actionPhrase: String) : NexaCommand()
+    // Controle da voz: slower|faster|repeat|text_only|voice_on|change_voice
+    data class VoiceControl(val action: String) : NexaCommand()
+    // Aplicativos.
+    data class OpenSite(val address: String) : NexaCommand()
+    data class WhatsAppMessage(val name: String, val message: String?) : NexaCommand()
+    object CloseApp : NexaCommand()
+    data class ConfirmPending(val confirmed: Boolean) : NexaCommand()
+    // Referências de contexto: again|more|less|turn_on_it|turn_off_it
+    data class ContextRef(val action: String) : NexaCommand()
     object WhatTime : NexaCommand()
     object WhatDate : NexaCommand()
     object WhatDay : NexaCommand()
@@ -118,6 +140,11 @@ object CommandParser {
         if (text.isEmpty()) return NexaCommand.Unknown(raw)
 
         parseInfo(text)?.let { return it }
+        parseMemoryAndLearning(text)?.let { return it }
+        parseVoiceControl(text)?.let { return it }
+        parseAppsExtra(text, raw)?.let { return it }
+        parseMusic(text)?.let { return it }
+        parseContextRef(text)?.let { return it }
         parseRoutine(text)?.let { return it }
         parsePhone(text, raw)?.let { return it }
         parseSearch(text, raw)?.let { return it }
@@ -357,6 +384,206 @@ object CommandParser {
             return hour to minute
         }
         return null
+    }
+
+    // ------------------------------------------- memória/aprendizado/voz/apps
+
+    private fun parseMemoryAndLearning(text: String): NexaCommand? {
+        // Aprendizado por voz: "quando eu disser X faca Y".
+        for (marker in listOf("quando eu disser ", "quando eu falar ", "quando eu pedir ")) {
+            if (text.startsWith(marker)) {
+                val rest = text.removePrefix(marker)
+                for (sep in listOf(" faca ", " execute ", " executa ", " voce faz ", " faz ")) {
+                    val idx = rest.indexOf(sep)
+                    if (idx > 0) {
+                        val phrase = rest.substring(0, idx).trim()
+                        val action = rest.substring(idx + sep.length).trim()
+                        if (phrase.isNotBlank() && action.isNotBlank()) {
+                            return NexaCommand.LearnCommand(phrase, action)
+                        }
+                    }
+                }
+            }
+        }
+        if (text in setOf(
+                "o que voce lembra de mim", "o que voce lembra", "o que voce sabe de mim",
+                "o que voce sabe sobre mim", "quais sao suas memorias", "mostra sua memoria",
+                "mostre sua memoria", "lista suas memorias", "o que esta na sua memoria"
+            )
+        ) return NexaCommand.RecallMemory
+        if (text in setOf(
+                "o que conversamos ontem", "o que falamos ontem", "conversamos o que ontem",
+                "o que a gente conversou ontem", "o que voce lembra de ontem"
+            ) || (text.startsWith("o que conversamos") && "ontem" in text)
+        ) return NexaCommand.YesterdayConversation
+        if (text in setOf(
+                "continue de onde paramos", "continua de onde paramos",
+                "de onde paramos", "onde paramos", "continue", "continua dai"
+            )
+        ) return NexaCommand.ContinueLast
+        if (text in setOf("desliga a memoria", "desligar a memoria", "desativa a memoria", "para de lembrar")) {
+            return NexaCommand.MemoryToggle(false)
+        }
+        if (text in setOf("liga a memoria", "ligar a memoria", "ativa a memoria", "volta a lembrar")) {
+            return NexaCommand.MemoryToggle(true)
+        }
+        for (prefix in listOf(
+            "esqueca ", "esquece ", "apaga da memoria ", "apagar da memoria ",
+            "remove da memoria ", "remover da memoria ", "esqueca de ", "esquece de "
+        )) {
+            if (text.startsWith(prefix)) {
+                val query = text.removePrefix(prefix).trim()
+                if (query.isNotBlank()) return NexaCommand.ForgetMemory(query)
+            }
+        }
+        if (text in setOf("esqueca tudo", "apaga tudo da memoria", "limpa sua memoria", "limpar a memoria")) {
+            return NexaCommand.ForgetMemory("tudo")
+        }
+        // "salve isso na memoria" sem conteúdo: executor usa a última frase.
+        if (text in setOf(
+                "salve isso na memoria", "salva isso na memoria", "guarda isso na memoria",
+                "salve na memoria", "salva na memoria", "guarde isso", "guarda isso"
+            )
+        ) return NexaCommand.Remember("", "conversa")
+        for (prefix in listOf(
+            "lembra que ", "lembre que ", "lembra de que ", "guarda que ", "guarde que ",
+            "salva que ", "salve que ", "anota que ", "anote que ",
+            "salva na memoria que ", "salve na memoria que ", "guarda na memoria que ",
+            "lembra ", "lembre "
+        )) {
+            if (text.startsWith(prefix)) {
+                val content = text.removePrefix(prefix).trim()
+                if (content.length >= 3) {
+                    return NexaCommand.Remember(content, memoryCategory(content))
+                }
+            }
+        }
+        return null
+    }
+
+    private fun memoryCategory(content: String): String = when {
+        listOf("tv", "televisao", "celular", "fone", "caixa de som", "aparelho", "dispositivo")
+            .any { it in content } -> "dispositivos"
+        listOf("prefiro", "preferencia", "gosto de", "nao gosto", "meu favorito", "minha favorita")
+            .any { it in content } -> "preferencias"
+        listOf("tarefa", "projeto", "preciso fazer", "tenho que", "compromisso", "reuniao")
+            .any { it in content } -> "tarefas"
+        else -> "pessoal"
+    }
+
+    private fun parseVoiceControl(text: String): NexaCommand? {
+        return when (text) {
+            "fale mais devagar", "fala mais devagar", "fale devagar", "fala devagar",
+            "mais devagar" -> NexaCommand.VoiceControl("slower")
+            "fale mais rapido", "fala mais rapido", "fale rapido", "fala rapido",
+            "mais rapido" -> NexaCommand.VoiceControl("faster")
+            "repita o que disse", "repete o que disse", "repita", "repete",
+            "o que voce disse", "fala de novo" -> NexaCommand.VoiceControl("repeat")
+            "responda por texto", "responde por texto", "so por texto", "sem voz",
+            "para de falar", "fica quieto", "silencio" -> NexaCommand.VoiceControl("text_only")
+            "responda por voz", "responde por voz", "volta a falar", "pode falar",
+            "fale comigo" -> NexaCommand.VoiceControl("voice_on")
+            "mude sua voz", "muda sua voz", "troca sua voz", "troque sua voz",
+            "outra voz" -> NexaCommand.VoiceControl("change_voice")
+            "sim", "confirma", "confirmo", "pode enviar", "pode mandar", "envia", "manda" ->
+                NexaCommand.ConfirmPending(true)
+            "nao", "cancela", "cancelar", "nao envia", "nao manda" ->
+                NexaCommand.ConfirmPending(false)
+            else -> null
+        }
+    }
+
+    private fun parseAppsExtra(text: String, raw: String): NexaCommand? {
+        if (text in setOf(
+                "fecha o aplicativo", "fechar o aplicativo", "fecha o app", "fechar o app",
+                "fecha esse aplicativo", "fecha esse app", "fecha isso", "sai do aplicativo",
+                "sai desse app", "encerra o aplicativo"
+            )
+        ) return NexaCommand.CloseApp
+
+        // WhatsApp: "manda mensagem no whatsapp pra maria dizendo chego ja"
+        if ("whatsapp" in text && ("mensagem" in text || "msg" in text)) {
+            val cleaned = text
+                .replace("no whatsapp", " ").replace("pelo whatsapp", " ")
+                .replace("whatsapp", " ")
+                .replace(Regex("\\s+"), " ").trim()
+            val m = Regex(
+                "^(?:manda|mande|envia|envie|mandar|enviar)(?: uma)? mensagem (?:para|pra|pro) (.+?)(?: dizendo| falando| com o texto| :)? (.+)$"
+            ).find(cleaned)
+            if (m != null) {
+                return NexaCommand.WhatsAppMessage(m.groupValues[1].trim(), m.groupValues[2].trim())
+            }
+            val m2 = Regex(
+                "^(?:manda|mande|envia|envie)(?: uma)? mensagem (?:para|pra|pro) (.+)$"
+            ).find(cleaned)
+            if (m2 != null) return NexaCommand.WhatsAppMessage(m2.groupValues[1].trim(), null)
+        }
+
+        // Site pelo endereço falado/digitado. Usa o raw para preservar pontos.
+        val rawLower = raw.lowercase()
+        val sitePrefixes = listOf("abre o site ", "abrir o site ", "abre o endereco ", "vai para o site ", "acessa o site ", "acessar o site ")
+        for (prefix in sitePrefixes) {
+            val idx = rawLower.indexOf(prefix.removeSuffix(" "))
+            if (idx >= 0 && text.startsWith(prefix.trim())) {
+                var address = raw.substring(idx + prefix.length).trim()
+                    .trim('.', ',', '!', '?', '"')
+                address = address.replace(Regex("(?i)\\s+ponto\\s+"), ".")
+                    .replace(Regex("(?i)\\s+barra\\s+"), "/")
+                    .replace(" ", "")
+                if (address.isNotBlank()) return NexaCommand.OpenSite(address)
+            }
+        }
+        // "abre exemplo.com" digitado.
+        val domain = Regex("^(?:abre|abrir|acessa|acessar)\\s+([a-z0-9-]+(?:\\.[a-z0-9-]+)+\\S*)$")
+            .find(rawLower.trim())
+        if (domain != null) return NexaCommand.OpenSite(domain.groupValues[1])
+        return null
+    }
+
+    private fun parseMusic(text: String): NexaCommand? {
+        if (text in setOf(
+                "minhas musicas", "mostra minhas musicas", "lista minhas musicas",
+                "quais musicas eu tenho", "quais sao minhas musicas", "musicas do aparelho",
+                "arquivos de musica", "meus arquivos de musica"
+            )
+        ) return NexaCommand.ListMusic
+        if (text in setOf(
+                "toca musica", "tocar musica", "reproduz musica", "reproduzir musica",
+                "toca minhas musicas", "tocar minhas musicas", "toca uma musica",
+                "poe uma musica", "coloca uma musica", "toca ai uma musica"
+            )
+        ) return NexaCommand.PlayMusic(null)
+        // "toca <nome/artista>", "reproduz <nome>", "poe <nome> pra tocar"
+        for (prefix in listOf("toca ", "tocar ", "reproduz ", "reproduzir ", "poe pra tocar ", "coloca pra tocar ")) {
+            if (text.startsWith(prefix)) {
+                var query = text.removePrefix(prefix).trim()
+                query = query.removePrefix("a musica ").removePrefix("o audio ")
+                    .removePrefix("musica ").removePrefix("musicas de ")
+                    .removePrefix("musicas do ").removePrefix("musicas da ")
+                    .removeSuffix(" pra tocar").trim()
+                // Não roubar comandos de TV/mídia conhecidos.
+                if (query.isNotBlank() && query !in setOf("tv", "a tv", "netflix", "youtube")) {
+                    return NexaCommand.PlayMusic(query)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseContextRef(text: String): NexaCommand? {
+        return when (text) {
+            "aumenta mais", "aumentar mais", "mais volume", "sobe mais" ->
+                NexaCommand.ContextRef("more")
+            "diminui mais", "diminuir mais", "menos volume", "baixa mais" ->
+                NexaCommand.ContextRef("less")
+            "de novo", "faz de novo", "repete isso", "outra vez" ->
+                NexaCommand.ContextRef("again")
+            "liga ela de novo", "liga ela", "liga ele", "liga isso" ->
+                NexaCommand.ContextRef("turn_on_it")
+            "desliga ela", "desliga ele", "desliga isso", "desliga ela de novo" ->
+                NexaCommand.ContextRef("turn_off_it")
+            else -> null
+        }
     }
 
     // ------------------------------------------------------- hora/data/ajuda

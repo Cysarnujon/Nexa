@@ -324,7 +324,8 @@ class CommandParserTest {
         assertEquals(NexaCommand.SendSms("maria", "chego ja"), parse("manda sms pra Maria dizendo chego já"))
         assertEquals(NexaCommand.SendSms("joao", null), parse("envia uma mensagem para João"))
         assertEquals(NexaCommand.SearchContact("maria"), parse("pesquisa contato Maria"))
-        assertEquals(NexaCommand.MediaControl("play"), parse("toca música"))
+        // "toca música" agora toca os arquivos do aparelho (player interno).
+        assertEquals(NexaCommand.PlayMusic(null), parse("toca música"))
         assertEquals(NexaCommand.MediaControl("pause"), parse("pausa a música"))
         assertEquals(NexaCommand.MediaControl("next"), parse("próxima música"))
         assertEquals(NexaCommand.MediaControl("previous"), parse("música anterior"))
@@ -530,5 +531,99 @@ class CommandParserTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun musicaDosArquivos() {
+        assertEquals(NexaCommand.PlayMusic(null), parse("toca música"))
+        assertEquals(NexaCommand.PlayMusic(null), parse("toca minhas músicas"))
+        assertEquals(NexaCommand.PlayMusic("legiao urbana"), parse("toca Legião Urbana"))
+        assertEquals(NexaCommand.ListMusic, parse("minhas músicas"))
+        // Regressões: pausar continua mídia, pausa sozinho continua TV.
+        assertEquals(NexaCommand.MediaControl("pause"), parse("pausa a música"))
+        assertEquals(NexaCommand.TvPause, parse("pausa"))
+    }
+
+    @Test
+    fun memoriaContextual() {
+        val remember = parse("lembra que meu nome é Fernando")
+        assertTrue(remember is NexaCommand.Remember)
+        assertEquals("pessoal", (remember as NexaCommand.Remember).category)
+        val tv = parse("lembra que a TV é Philips")
+        assertEquals("dispositivos", (tv as NexaCommand.Remember).category)
+        assertEquals(NexaCommand.RecallMemory, parse("o que você lembra de mim"))
+        assertEquals(NexaCommand.YesterdayConversation, parse("o que conversamos ontem"))
+        assertEquals(NexaCommand.ContinueLast, parse("continue de onde paramos"))
+        assertEquals(NexaCommand.ForgetMemory("meu nome"), parse("esqueça meu nome"))
+        assertEquals(NexaCommand.MemoryToggle(false), parse("desliga a memória"))
+        assertEquals(NexaCommand.MemoryToggle(true), parse("liga a memória"))
+    }
+
+    @Test
+    fun aprendizadoEVoz() {
+        assertEquals(
+            NexaCommand.LearnCommand("festa", "modo cinema"),
+            parse("quando eu disser festa, faça modo cinema")
+        )
+        assertEquals(NexaCommand.VoiceControl("slower"), parse("fale mais devagar"))
+        assertEquals(NexaCommand.VoiceControl("faster"), parse("fale mais rápido"))
+        assertEquals(NexaCommand.VoiceControl("repeat"), parse("repita o que disse"))
+        assertEquals(NexaCommand.VoiceControl("text_only"), parse("responda por texto"))
+        assertEquals(NexaCommand.VoiceControl("voice_on"), parse("responda por voz"))
+        assertEquals(NexaCommand.VoiceControl("change_voice"), parse("mude sua voz"))
+    }
+
+    @Test
+    fun aplicativosSiteWhatsappFechar() {
+        assertEquals(
+            NexaCommand.OpenSite("exemplo.com"),
+            parse("abre o site exemplo.com")
+        )
+        val whats = parse("manda mensagem no WhatsApp pra Maria dizendo chego já")
+        assertTrue(whats is NexaCommand.WhatsAppMessage)
+        assertEquals("maria", (whats as NexaCommand.WhatsAppMessage).name)
+        assertEquals("chego ja", whats.message)
+        assertEquals(NexaCommand.CloseApp, parse("fecha o aplicativo"))
+        assertEquals(NexaCommand.ConfirmPending(true), parse("sim"))
+        assertEquals(NexaCommand.ConfirmPending(false), parse("não"))
+    }
+
+    @Test
+    fun referenciasDeContexto() {
+        assertEquals(NexaCommand.ContextRef("more"), parse("aumenta mais"))
+        assertEquals(NexaCommand.ContextRef("less"), parse("diminui mais"))
+        assertEquals(NexaCommand.ContextRef("turn_on_it"), parse("liga ela de novo"))
+        assertEquals(NexaCommand.ContextRef("again"), parse("de novo"))
+        // Regressões de TV intactas.
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("aumenta o volume"))
+        assertEquals(NexaCommand.TvBack, parse("volta na TV"))
+    }
+
+    @Test
+    fun memoriaCodecEGatilhos() {
+        val entries = listOf(
+            NexaMemoryEntry(1L, "pessoal", "nome | com\nquebra", 100L),
+            NexaMemoryEntry(2L, "tarefas", "projeto Nexa", 200L)
+        )
+        assertEquals(
+            entries,
+            NexaMemoryCodec.decodeEntries(NexaMemoryCodec.encodeEntries(entries))
+        )
+        val learned = listOf(NexaLearnedCommand("festa", "modo cinema", 300L))
+        assertEquals(
+            learned,
+            NexaMemoryCodec.decodeLearned(NexaMemoryCodec.encodeLearned(learned))
+        )
+        val triggers = listOf(
+            NexaTrigger(1L, "wifi", "Casa 5G", "modo cinema", true),
+            NexaTrigger(2L, "fone", "", "modo trabalho", false)
+        )
+        assertEquals(
+            triggers,
+            NexaMemoryCodec.decodeTriggers(NexaMemoryCodec.encodeTriggers(triggers))
+        )
+        assertTrue(NexaMemoryCodec.triggerMatches(triggers[0], "wifi", "casa 5g"))
+        assertTrue(!NexaMemoryCodec.triggerMatches(triggers[0], "wifi", "outra rede"))
+        assertTrue(!NexaMemoryCodec.triggerMatches(triggers[1], "fone", "fone"))
     }
 }

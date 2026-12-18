@@ -83,6 +83,7 @@ open class MainActivity : AppCompatActivity() {
         private const val REQ_RECORD_AUDIO = 1
         private const val REQ_READ_CONTACTS = 2
         private const val REQ_LOCATION = 3
+        private const val REQ_MUSIC = 4
 
         private const val PREFS = "nexa"
         private const val KEY_CERT = "tv_cert_b64"
@@ -144,6 +145,8 @@ open class MainActivity : AppCompatActivity() {
     private lateinit var historyContainer: LinearLayout
     private lateinit var unknownContainer: LinearLayout
     private var routinesContainer: LinearLayout? = null
+    private var memoryContainer: LinearLayout? = null
+    private var triggersContainer: LinearLayout? = null
     private var schedulesContainer: LinearLayout? = null
 
     // ---- voz ---------------------------------------------------------------
@@ -222,6 +225,10 @@ open class MainActivity : AppCompatActivity() {
     private var pendingContactAction: String = "call"
     private var pendingSmsMessage: String? = null
     private var flashlightOn = false
+    private var pendingMusicQuery: String? = null
+    private var pendingMusicList = false
+    private var pendingWhatsApp: Triple<String, String, String?>? = null
+    private var lastResponseText: String = "" 
 
     // ========================================================================
     // Ciclo de vida
@@ -369,7 +376,7 @@ open class MainActivity : AppCompatActivity() {
         }
 
     // ---- navegação (abas + menu lateral) -----------------------------------
-    private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico, 4 rotinas
+    private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico, 4 rotinas, 5 memória
     private val tabPages = mutableListOf<View>()
     private val tabButtons = mutableListOf<TextView>()
     private var drawerScrim: View? = null
@@ -478,7 +485,8 @@ open class MainActivity : AppCompatActivity() {
         val accessPage = buildAccessibilityPage()
         val historyPage = buildHistoryPage()
         val routinesPage = buildRoutinesPage()
-        tabPages.addAll(listOf(homePage, tvPage, accessPage, historyPage, routinesPage))
+        val memoryPage = buildMemoryPage()
+        tabPages.addAll(listOf(homePage, tvPage, accessPage, historyPage, routinesPage, memoryPage))
         tabPages.forEach { pages.addView(it) }
         shell.addView(
             pages,
@@ -498,7 +506,8 @@ open class MainActivity : AppCompatActivity() {
             "📺" to "TV",
             "♿" to "Acessibilidade",
             "🕘" to "Histórico",
-            "🔁" to "Rotinas"
+            "🔁" to "Rotinas",
+            "🧠" to "Memória"
         )
         tabs.forEachIndexed { index, (icon, name) ->
             val button = TextView(this).apply {
@@ -585,7 +594,9 @@ open class MainActivity : AppCompatActivity() {
         if (index == 4) {
             renderRoutines()
             renderSchedules()
+            renderTriggers()
         }
+        if (index == 5) renderMemory()
     }
 
     override fun onBackPressed() {
@@ -1174,11 +1185,285 @@ open class MainActivity : AppCompatActivity() {
         }
         root.addView(scheduleCard)
 
+        // Gatilhos de automação.
+        val triggersCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        triggersCard.addView(cardTitle("⚡", "Gatilhos de automação"))
+        triggersContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        triggersCard.addView(triggersContainer)
+        val triggerTypeSpinner = Spinner(this)
+        triggerTypeSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("Conectar o fone", "Entrar num Wi-Fi", "Conectar Bluetooth", "Abrir aplicativo")
+        )
+        triggersCard.addView(
+            triggerTypeSpinner,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        )
+        val triggerValueInput = textField("Nome da rede/dispositivo/app (fone: deixe vazio)")
+        triggersCard.addView(
+            triggerValueInput,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        )
+        val triggerRoutineSpinner = Spinner(this)
+        triggerRoutineSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            routines.map { it.name }
+        )
+        triggersCard.addView(
+            triggerRoutineSpinner,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        )
+        triggersCard.addView(actionButton("Adicionar gatilho", accent = true).apply {
+            setOnClickListener {
+                val type = listOf("fone", "wifi", "bluetooth", "app")[
+                    triggerTypeSpinner.selectedItemPosition.coerceIn(0, 3)
+                ]
+                val value = triggerValueInput.text.toString().trim()
+                val routineName = routines.getOrNull(
+                    triggerRoutineSpinner.selectedItemPosition
+                )?.name
+                when {
+                    routineName == null ->
+                        respond("Crie uma rotina primeiro.", record = false)
+                    type != "fone" && value.isBlank() ->
+                        respond("Digite o nome da rede, dispositivo ou aplicativo.", record = false)
+                    else -> {
+                        NexaMemoryStore.saveTrigger(
+                            this@MainActivity,
+                            NexaTrigger(
+                                id = System.currentTimeMillis(),
+                                type = type,
+                                value = value,
+                                routineName = routineName,
+                                enabled = true
+                            )
+                        )
+                        triggerValueInput.text.clear()
+                        renderTriggers()
+                        respond(
+                            "Gatilho criado. Ele funciona com a acessibilidade ligada.",
+                            record = false
+                        )
+                    }
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
+        triggersCard.addView(label(
+            "Limitações: Wi-Fi e Bluetooth em segundo plano variam por " +
+                "aparelho e podem atrasar; abrir aplicativo depende da " +
+                "acessibilidade estar ligada.",
+            12f, COLOR_MUTED
+        ).apply { setPadding(0, dp(8), 0, 0) })
+        root.addView(triggersCard)
+
         renderRoutines()
         renderSchedules()
+        renderTriggers()
         refreshScheduleRoutineSpinner()
         renderScheduleDayChips()
         return ScrollView(this).apply { addView(root) }
+    }
+
+
+    // ---- aba Memória ---------------------------------------------------------
+
+    private fun buildMemoryPage(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(28))
+        }
+        val card = card()
+        card.addView(cardTitle("🧠", "Memória"))
+        card.addView(label(
+            "Tudo fica só neste aparelho, nada sai daqui. Eu guardo o que " +
+                "você pede (“lembra que…”), o contexto da conversa e fatos " +
+                "explícitos (TV pareada, rotina criada). Você pode ver, " +
+                "apagar um item ou apagar tudo.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, 0, 0, dp(10)) })
+        memoryContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        card.addView(memoryContainer)
+        root.addView(card)
+        return ScrollView(this).apply { addView(root) }
+    }
+
+    private fun renderMemory() {
+        val container = memoryContainer ?: return
+        container.removeAllViews()
+
+        val toggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        toggleRow.addView(
+            label("Memória ligada", 16f, COLOR_TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        toggleRow.addView(Switch(this).apply {
+            isChecked = NexaMemoryStore.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                NexaMemoryStore.setEnabled(this@MainActivity, checked)
+                respond(
+                    if (checked) "Memória ligada." else "Memória desligada. Nada novo será guardado.",
+                    record = false
+                )
+            }
+        })
+        container.addView(toggleRow)
+
+        val entries = NexaMemoryStore.all(this)
+            .filter { it.category != "conversa" }
+        if (entries.isEmpty()) {
+            container.addView(label(
+                "Nada guardado ainda. Diga “lembra que…” para guardar algo.",
+                14f, COLOR_MUTED
+            ).apply { setPadding(0, dp(12), 0, 0) })
+        }
+        for (category in listOf("pessoal", "dispositivos", "preferencias", "tarefas")) {
+            val inCategory = entries.filter { it.category == category }
+            if (inCategory.isEmpty()) continue
+            container.addView(label(
+                categoryLabel(category).replaceFirstChar { it.uppercase() },
+                15f, COLOR_ACCENT, bold = true
+            ).apply { setPadding(0, dp(14), 0, dp(4)) })
+            for (entry in inCategory) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                row.addView(
+                    label("• ${entry.text}", 15f, COLOR_TEXT),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                row.addView(actionButton("Apagar").apply {
+                    setOnClickListener {
+                        NexaMemoryStore.delete(this@MainActivity, entry.id)
+                        renderMemory()
+                    }
+                })
+                container.addView(row)
+            }
+        }
+
+        val learned = NexaMemoryStore.learned(this)
+        container.addView(label(
+            "Comandos aprendidos", 15f, COLOR_ACCENT, bold = true
+        ).apply { setPadding(0, dp(16), 0, dp(4)) })
+        if (learned.isEmpty()) {
+            container.addView(label(
+                "Nenhum ainda. Ensine na lista de frases não entendidas ou " +
+                    "diga “quando eu disser X, faça Y”.",
+                14f, COLOR_MUTED
+            ))
+        }
+        for (item in learned) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(
+                label("“${item.phrase}” → “${item.actionPhrase}”", 15f, COLOR_TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(actionButton("Apagar").apply {
+                setOnClickListener {
+                    NexaMemoryStore.deleteLearned(this@MainActivity, item.phrase)
+                    renderMemory()
+                }
+            })
+            container.addView(row)
+        }
+
+        container.addView(actionButton("Apagar toda a memória").apply {
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Apagar toda a memória?")
+                    .setMessage("Isso apaga memórias, conversa guardada e comandos aprendidos deste aparelho.")
+                    .setPositiveButton("Apagar tudo") { _, _ ->
+                        NexaMemoryStore.clearAll(this@MainActivity)
+                        NexaMemoryStore.learned(this@MainActivity).forEach {
+                            NexaMemoryStore.deleteLearned(this@MainActivity, it.phrase)
+                        }
+                        renderMemory()
+                        respond("Memória apagada.", record = false)
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(18) })
+    }
+
+    // ---- gatilhos de automação (aba Rotinas) --------------------------------
+
+    private fun renderTriggers() {
+        val container = triggersContainer ?: return
+        container.removeAllViews()
+        val triggers = NexaMemoryStore.triggers(this)
+        if (triggers.isEmpty()) {
+            container.addView(label(
+                "Nenhum gatilho ainda. Gatilhos rodam uma rotina quando algo " +
+                    "acontece: conectar o fone, entrar num Wi-Fi, conectar um " +
+                    "Bluetooth ou abrir um aplicativo. Precisam da " +
+                    "acessibilidade ligada e vêm desligados por padrão.",
+                13f, COLOR_MUTED
+            ).apply { setPadding(0, dp(6), 0, 0) })
+            return
+        }
+        for (trigger in triggers) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            val description = when (trigger.type) {
+                "fone" -> "Ao conectar o fone"
+                "wifi" -> "Ao entrar no Wi-Fi “${trigger.value}”"
+                "bluetooth" -> "Ao conectar o Bluetooth “${trigger.value}”"
+                "app" -> "Ao abrir “${trigger.value}”"
+                else -> trigger.type
+            }
+            row.addView(
+                label("$description → ${trigger.routineName}", 15f, COLOR_TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(Switch(this).apply {
+                isChecked = trigger.enabled
+                setOnCheckedChangeListener { _, checked ->
+                    NexaMemoryStore.setTriggerEnabled(this@MainActivity, trigger.id, checked)
+                }
+            })
+            row.addView(actionButton("Apagar").apply {
+                setOnClickListener {
+                    NexaMemoryStore.deleteTrigger(this@MainActivity, trigger.id)
+                    renderTriggers()
+                }
+            })
+            container.addView(row)
+        }
     }
 
     private fun renderScheduleDayChips() {
@@ -1305,6 +1590,8 @@ open class MainActivity : AppCompatActivity() {
         }
         editingRoutineId = null
         NexaRoutineStore.saveRoutines(this, routines)
+        NexaMemoryStore.add(this, "tarefas", "Rotina criada: $name")
+        NexaMemoryStore.setLastTask(this, "rotina $name")
         renderRoutines()
         refreshScheduleRoutineSpinner()
         respond(
@@ -2062,6 +2349,7 @@ open class MainActivity : AppCompatActivity() {
                 if (granted && name != null) {
                     when (action) {
                         "sms" -> sendSmsToContact(name, sms)
+                        "whatsapp" -> prepareWhatsApp(name, sms)
                         "search" -> searchContact(name)
                         else -> callContact(name)
                     }
@@ -2072,6 +2360,19 @@ open class MainActivity : AppCompatActivity() {
                         record = false
                     )
                 }
+            }
+            REQ_MUSIC -> {
+                if (granted) {
+                    if (pendingMusicList) listMusic() else playMusic(pendingMusicQuery)
+                } else {
+                    respond(
+                        "Sem a permissão de músicas e áudios eu não consigo ver " +
+                            "os arquivos do aparelho. Você pode liberar nas " +
+                            "configurações do app e pedir de novo.",
+                        record = false
+                    )
+                }
+                pendingMusicList = false
             }
             REQ_LOCATION -> {
                 if (granted) currentLocation()
@@ -2103,6 +2404,12 @@ open class MainActivity : AppCompatActivity() {
                 if (::responseView.isInitialized) responseView.text = text
             }
             return
+        }
+        if (record) {
+            lastResponseText = text
+            if (heard.isNotBlank()) {
+                NexaMemoryStore.recordConversation(this, heard, text)
+            }
         }
         runOnUiThread {
             if (::responseView.isInitialized) responseView.text = text
@@ -2160,9 +2467,19 @@ open class MainActivity : AppCompatActivity() {
             return
         }
         for (phrase in unknownPhrases) {
-            unknownContainer.addView(label("• “$phrase”", 15f, COLOR_TEXT).apply {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(3), 0, dp(3))
+            }
+            row.addView(
+                label("• “$phrase”", 15f, COLOR_TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(actionButton("Ensinar").apply {
+                setOnClickListener { showTeachDialog(phrase) }
             })
+            unknownContainer.addView(row)
         }
     }
 
@@ -2180,7 +2497,18 @@ open class MainActivity : AppCompatActivity() {
     private fun executeCommand(raw: String) {
         lastHeard = raw
         showHeardText("Você disse: “$raw”")
-        when (val command = CommandParser.parse(raw)) {
+        // Aprendizado: frase ensinada executa a ação associada.
+        NexaMemoryStore.findLearned(this, raw)?.let { learned ->
+            if (CommandParser.normalize(learned.actionPhrase) !=
+                CommandParser.normalize(raw)
+            ) {
+                executeCommand(learned.actionPhrase)
+                return
+            }
+        }
+        val parsedCommand = CommandParser.parse(raw)
+        updateContext(parsedCommand)
+        when (val command = parsedCommand) {
             is NexaCommand.TvPower, is NexaCommand.TvVolumeUp, is NexaCommand.TvVolumeDown,
             is NexaCommand.TvMute, is NexaCommand.TvVolumeSet, is NexaCommand.TvChannelUp,
             is NexaCommand.TvChannelDown, is NexaCommand.TvOpenApp, is NexaCommand.TvHome,
@@ -2226,6 +2554,30 @@ open class MainActivity : AppCompatActivity() {
                 )
             }
             is NexaCommand.ScheduleRoutine -> scheduleRoutineByVoice(command)
+            is NexaCommand.PlayMusic -> playMusic(command.query)
+            is NexaCommand.ListMusic -> listMusic()
+            is NexaCommand.Remember -> remember(command)
+            is NexaCommand.RecallMemory -> respond(NexaMemoryStore.summaryText(this))
+            is NexaCommand.YesterdayConversation ->
+                respond(NexaMemoryStore.yesterdayText(this))
+            is NexaCommand.ContinueLast -> continueLast()
+            is NexaCommand.ForgetMemory -> forgetMemory(command.query)
+            is NexaCommand.MemoryToggle -> {
+                NexaMemoryStore.setEnabled(this, command.enabled)
+                respond(
+                    if (command.enabled) "Memória ligada. Vou guardar o que você pedir e o contexto da conversa, só neste aparelho."
+                    else "Memória desligada. Não vou guardar nada novo; o que já existe continua na aba Memória até você apagar."
+                )
+                renderMemory()
+            }
+            is NexaCommand.LearnCommand -> learnCommand(command.phrase, command.actionPhrase)
+            is NexaCommand.VoiceControl -> voiceControl(command.action)
+            is NexaCommand.OpenSite -> openSite(command.address)
+            is NexaCommand.WhatsAppMessage ->
+                requestContact(command.name, "whatsapp", command.message)
+            is NexaCommand.CloseApp -> closeApp()
+            is NexaCommand.ConfirmPending -> confirmPending(command.confirmed)
+            is NexaCommand.ContextRef -> contextRef(command.action)
             is NexaCommand.WhatTime -> respond(whatTimeText())
             is NexaCommand.WhatDate -> respond(whatDateText())
             is NexaCommand.WhatDay -> respond(whatDayText())
@@ -2260,6 +2612,372 @@ open class MainActivity : AppCompatActivity() {
         while (unknownPhrases.size > MAX_UNKNOWN) unknownPhrases.removeAt(unknownPhrases.lastIndex)
         saveUnknownPhrases()
         renderUnknown()
+    }
+
+
+    // ---- música dos arquivos do aparelho -----------------------------------
+
+    private fun playMusic(query: String?) {
+        if (!NexaMusicPlayer.hasPermission(this)) {
+            pendingMusicQuery = query
+            pendingMusicList = false
+            respond(
+                "Para tocar suas músicas eu preciso da permissão de músicas " +
+                    "e áudios. Vou pedir agora; depois é só falar de novo se " +
+                    "não começar.",
+                record = false
+            )
+            requestPermissions(arrayOf(NexaMusicPlayer.permissionName()), REQ_MUSIC)
+            return
+        }
+        respond("Procurando suas músicas…", record = false)
+        Thread {
+            val tracks = NexaMusicPlayer.loadTracks(this, query)
+            runOnUiThread {
+                when {
+                    tracks.isEmpty() && query.isNullOrBlank() -> respond(
+                        "Não achei arquivos de música neste aparelho. Se suas " +
+                            "músicas estão num cartão ou pasta que o Android não " +
+                            "indexou, elas podem não aparecer aqui."
+                    )
+                    tracks.isEmpty() -> respond(
+                        "Não achei “$query” nas suas músicas. Tente o nome do " +
+                            "artista ou diga “minhas músicas” para eu listar."
+                    )
+                    else -> {
+                        NexaMemoryStore.setContext(this, "ultimo_assunto", "musica")
+                        respond(NexaMusicPlayer.playQueue(this, tracks, 0))
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun listMusic() {
+        if (!NexaMusicPlayer.hasPermission(this)) {
+            pendingMusicList = true
+            respond(
+                "Para listar suas músicas eu preciso da permissão de músicas " +
+                    "e áudios. Vou pedir agora.",
+                record = false
+            )
+            requestPermissions(arrayOf(NexaMusicPlayer.permissionName()), REQ_MUSIC)
+            return
+        }
+        Thread {
+            val tracks = NexaMusicPlayer.loadTracks(this, null)
+            runOnUiThread {
+                if (tracks.isEmpty()) {
+                    respond("Não achei arquivos de música neste aparelho.")
+                } else {
+                    val examples = tracks.take(8)
+                        .joinToString("; ") { "${it.title} (${it.artist})" }
+                    respond(
+                        "Você tem ${tracks.size} músicas no aparelho. " +
+                            "Algumas: $examples. Diga “toca” e o nome para ouvir."
+                    )
+                }
+            }
+        }.start()
+    }
+
+    // ---- memória contextual / aprendizado -----------------------------------
+
+    private fun remember(command: NexaCommand.Remember) {
+        if (!NexaMemoryStore.isEnabled(this)) {
+            respond(
+                "A memória está desligada, então não guardei. Diga “liga a " +
+                    "memória” ou ligue na aba Memória se quiser que eu guarde."
+            )
+            return
+        }
+        val text = command.text.ifBlank {
+            history.firstOrNull()?.first ?: lastHeard
+        }
+        if (text.isBlank()) {
+            respond("O que você quer que eu guarde? Diga “lembra que…” e a informação.")
+            return
+        }
+        val entry = NexaMemoryStore.add(this, command.category, text)
+        if (entry == null) {
+            respond("Não consegui guardar isso agora.")
+        } else {
+            respond("Guardado na memória (${categoryLabel(command.category)}): $text")
+            renderMemory()
+        }
+    }
+
+    private fun categoryLabel(category: String): String = when (category) {
+        "pessoal" -> "pessoal"
+        "dispositivos" -> "dispositivos"
+        "preferencias" -> "preferências"
+        "tarefas" -> "tarefas e projetos"
+        "conversa" -> "conversa"
+        else -> category
+    }
+
+    private fun forgetMemory(query: String) {
+        if (CommandParser.normalize(query) in setOf("tudo", "todas", "toda a memoria")) {
+            NexaMemoryStore.clearAll(this)
+            respond("Apaguei toda a memória guardada neste aparelho.")
+            renderMemory()
+            return
+        }
+        val removed = NexaMemoryStore.forget(this, query)
+        respond(
+            if (removed > 0) "Esqueci $removed ${if (removed == 1) "item" else "itens"} sobre “$query”."
+            else "Não achei nada na memória sobre “$query” para esquecer."
+        )
+        renderMemory()
+    }
+
+    private fun continueLast() {
+        val task = NexaMemoryStore.lastTask(this)
+        val last = history.firstOrNull()
+        when {
+            !task.isNullOrBlank() -> respond("De onde paramos: $task")
+            last != null -> respond(
+                "A última coisa que fizemos foi: você pediu “${last.first}” " +
+                    "e eu respondi “${last.second}”."
+            )
+            else -> respond(
+                "Ainda não tenho uma tarefa em andamento guardada. " +
+                    "Peça algo ou diga “lembra que…” para eu guardar."
+            )
+        }
+    }
+
+    private fun learnCommand(phrase: String, actionPhrase: String) {
+        NexaMemoryStore.saveLearned(this, phrase, actionPhrase)
+        unknownPhrases.removeAll {
+            CommandParser.normalize(it) == CommandParser.normalize(phrase)
+        }
+        saveUnknownPhrases()
+        renderUnknown()
+        respond(
+            "Aprendido: quando você disser “$phrase”, eu faço “$actionPhrase”. " +
+                "Dá para apagar na aba Memória."
+        )
+        renderMemory()
+    }
+
+    private fun showTeachDialog(phrase: String) {
+        val actions = NexaCommandLibrary.categories
+            .flatMap { it.subcategories }
+            .flatMap { it.commands }
+            .filter { !it.template && it.phrase != null }
+            .map { it.phrase!! }
+            .distinct() +
+            routines.map { "rotina ${it.name}" }
+        if (actions.isEmpty()) {
+            respond("Não achei ações da biblioteca para associar.", record = false)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ensinar: “$phrase”")
+            .setMessage("Quando você disser isso, o que eu devo fazer?")
+            .setItems(actions.toTypedArray()) { _, which ->
+                learnCommand(phrase, actions[which])
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun updateContext(command: NexaCommand) {
+        when (command) {
+            is NexaCommand.TvPower, is NexaCommand.TvOpenApp, is NexaCommand.TvHome,
+            is NexaCommand.TvBack, is NexaCommand.TvPause, is NexaCommand.TvPlay ->
+                NexaMemoryStore.setContext(this, "ultimo_assunto", "tv")
+            is NexaCommand.TvVolumeUp -> {
+                NexaMemoryStore.setContext(this, "ultimo_assunto", "tv")
+                NexaMemoryStore.setContext(this, "ultimo_ajuste", "volume_tv_mais")
+            }
+            is NexaCommand.TvVolumeDown -> {
+                NexaMemoryStore.setContext(this, "ultimo_assunto", "tv")
+                NexaMemoryStore.setContext(this, "ultimo_ajuste", "volume_tv_menos")
+            }
+            is NexaCommand.PhoneVolume -> {
+                NexaMemoryStore.setContext(this, "ultimo_assunto", "celular")
+                NexaMemoryStore.setContext(
+                    this, "ultimo_ajuste",
+                    if ((command.deltaSteps ?: 0) >= 0) "volume_celular_mais" else "volume_celular_menos"
+                )
+            }
+            is NexaCommand.Brightness -> {
+                NexaMemoryStore.setContext(this, "ultimo_assunto", "celular")
+                NexaMemoryStore.setContext(
+                    this, "ultimo_ajuste",
+                    if ((command.deltaPercent ?: 0) >= 0) "brilho_mais" else "brilho_menos"
+                )
+            }
+            is NexaCommand.RunRoutine ->
+                NexaMemoryStore.setLastTask(this, "rotina ${command.name}")
+            is NexaCommand.PlayMusic ->
+                NexaMemoryStore.setContext(this, "ultimo_assunto", "musica")
+            else -> Unit
+        }
+    }
+
+    private fun contextRef(action: String) {
+        val subject = NexaMemoryStore.contextValue(this, "ultimo_assunto")
+        val adjustment = NexaMemoryStore.contextValue(this, "ultimo_ajuste")
+        when (action) {
+            "more", "less" -> {
+                val up = action == "more"
+                when {
+                    adjustment?.startsWith("volume_tv") == true ->
+                        executeCommand(if (up) "aumenta o volume" else "diminui o volume")
+                    adjustment?.startsWith("volume_celular") == true ->
+                        executeCommand(if (up) "aumenta o volume do celular" else "diminui o volume do celular")
+                    adjustment?.startsWith("brilho") == true ->
+                        executeCommand(if (up) "aumenta o brilho" else "diminui o brilho")
+                    subject == "tv" ->
+                        executeCommand(if (up) "aumenta o volume" else "diminui o volume")
+                    else -> respond(
+                        "Mais ou menos o quê? Ainda não tenho um ajuste recente " +
+                            "para repetir. Tente “aumenta o volume” primeiro."
+                    )
+                }
+            }
+            "turn_on_it" -> when (subject) {
+                "tv" -> executeCommand("liga a TV")
+                "musica" -> executeCommand("toca música")
+                else -> respond("Ligar o quê? Se for a TV, diga “liga a TV”.")
+            }
+            "turn_off_it" -> when (subject) {
+                "tv" -> executeCommand("desliga a TV")
+                "musica" -> mediaControl("pause")
+                else -> respond("Desligar o quê? Se for a TV, diga “desliga a TV”.")
+            }
+            "again" -> {
+                val last = history.firstOrNull()?.first
+                if (last.isNullOrBlank()) {
+                    respond("Ainda não fiz nada nesta conversa para repetir.")
+                } else {
+                    executeCommand(last)
+                }
+            }
+            else -> respond("Não entendi a referência. Pode falar de outro jeito?")
+        }
+    }
+
+    // ---- controle da voz -----------------------------------------------------
+
+    private fun voiceControl(action: String) {
+        when (action) {
+            "slower" -> respond(NexaSpeechOutput.adjustRate(this, -0.15f))
+            "faster" -> respond(NexaSpeechOutput.adjustRate(this, 0.15f))
+            "repeat" -> {
+                if (lastResponseText.isBlank()) {
+                    respond("Ainda não disse nada para repetir.")
+                } else {
+                    respond(lastResponseText)
+                }
+            }
+            "text_only" -> {
+                NexaSpeechOutput.setVoiceEnabled(this, false)
+                respond(
+                    "Pronto, respondo só por texto. Diga “responda por voz” " +
+                        "para eu voltar a falar.",
+                    speakText = null
+                )
+            }
+            "voice_on" -> {
+                NexaSpeechOutput.setVoiceEnabled(this, true)
+                respond("Voltei a responder por voz.")
+            }
+            "change_voice" -> respond(NexaSpeechOutput.cycleVoice(this))
+            else -> respond("Não conheço esse ajuste de voz.")
+        }
+    }
+
+    // ---- aplicativos: site, WhatsApp, fechar --------------------------------
+
+    private fun openSite(address: String) {
+        var url = address.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            url = "https://$url"
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            respond("Abrindo $address no navegador.")
+        } catch (_: ActivityNotFoundException) {
+            respond("Não achei um navegador neste aparelho para abrir $address.")
+        }
+    }
+
+    private fun prepareWhatsApp(name: String, message: String?) {
+        lookupContact(name) { foundName, number, _ ->
+            if (foundName == null || number == null) {
+                respond("Não achei “${name.trim()}” nos seus contatos para o WhatsApp.")
+                return@lookupContact
+            }
+            if (message.isNullOrBlank()) {
+                respond("Qual mensagem você quer mandar para $foundName no WhatsApp?")
+                return@lookupContact
+            }
+            pendingWhatsApp = Triple(foundName, number, message)
+            respond(
+                "Posso preparar no WhatsApp para $foundName: “$message”. " +
+                    "Diga “sim” para abrir a conversa com o texto pronto — " +
+                    "o envio final é você quem toca, eu não mando sozinho."
+            )
+        }
+    }
+
+    private fun confirmPending(confirmed: Boolean) {
+        val pending = pendingWhatsApp
+        if (pending == null) {
+            respond("Não tenho nada esperando confirmação agora.")
+            return
+        }
+        pendingWhatsApp = null
+        if (!confirmed) {
+            respond("Cancelado. Não abri o WhatsApp.")
+            return
+        }
+        val (foundName, number, message) = pending
+        val digits = number.filter { it.isDigit() }
+        val uri = Uri.parse(
+            "https://api.whatsapp.com/send?phone=$digits&text=" +
+                Uri.encode(message ?: "")
+        )
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.whatsapp")
+            }
+            startActivity(intent)
+            respond(
+                "Abrindo o WhatsApp com a mensagem para $foundName pronta. " +
+                    "Confira e toque em enviar."
+            )
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+                respond("Abrindo a conversa com $foundName. Confira e toque em enviar.")
+            } catch (_: ActivityNotFoundException) {
+                respond("Não achei o WhatsApp instalado neste aparelho.")
+            }
+        }
+    }
+
+    private fun closeApp() {
+        // Android não deixa fechar outro app de verdade; o viável e honesto
+        // é sair dele (home) via acessibilidade.
+        if (NexaAccessibilityService.isEnabled(this)) {
+            val ok = NexaAccessibilityService.instance()?.perform("home") == true
+            respond(
+                if (ok) "Saí do aplicativo. O Android não deixa fechar outro app " +
+                    "de vez, mas você voltou para a tela inicial."
+                else "Não consegui sair do aplicativo agora."
+            )
+        } else {
+            respond(
+                "Para sair do aplicativo eu preciso da acessibilidade ligada " +
+                    "(aba Acessibilidade). O Android não deixa um app fechar " +
+                    "outro de vez; o que dá é voltar para a tela inicial."
+            )
+        }
     }
 
     // ---- hora / data / dia --------------------------------------------------
@@ -2419,6 +3137,7 @@ open class MainActivity : AppCompatActivity() {
         }
         when (action) {
             "sms" -> sendSmsToContact(name, smsMessage)
+            "whatsapp" -> prepareWhatsApp(name, smsMessage)
             "search" -> searchContact(name)
             else -> callContact(name)
         }
@@ -2870,6 +3589,12 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun mediaControl(action: String) {
+        // Player interno primeiro: "pausa a música"/"próxima" controlam
+        // os arquivos do aparelho que o próprio Nexa está tocando.
+        NexaMusicPlayer.control(this, action)?.let {
+            respond(it)
+            return
+        }
         val keyCode = when (action) {
             "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
             "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
@@ -3469,6 +4194,10 @@ open class MainActivity : AppCompatActivity() {
                         tvStatusMessage = null
                         renderDiscovered()
                         renderTvStatus()
+                        NexaMemoryStore.add(
+                            this, "dispositivos",
+                            "TV pareada: $pairedName"
+                        )
                         respond("TV pareada com sucesso! Conectando…", record = false)
                         connectTv()
                     }
@@ -3790,9 +4519,14 @@ internal object NexaSpeechOutput {
     private var tts: TextToSpeech? = null
     private var ready = false
     private var pending: String? = null
+    private var appContext: Context? = null
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences("nexa", Context.MODE_PRIVATE)
 
     @Synchronized
     fun init(context: Context) {
+        appContext = context.applicationContext
         if (tts != null) return
         val appContext = context.applicationContext
         tts = TextToSpeech(appContext) { status ->
@@ -3802,6 +4536,7 @@ internal object NexaSpeechOutput {
                     ready = result != TextToSpeech.LANG_MISSING_DATA &&
                         result != TextToSpeech.LANG_NOT_SUPPORTED
                     if (ready) {
+                        applySettingsLocked()
                         pending?.let { speakLocked(it) }
                         pending = null
                     }
@@ -3810,8 +4545,78 @@ internal object NexaSpeechOutput {
         }
     }
 
+    private fun applySettingsLocked() {
+        val context = appContext ?: return
+        val rate = prefs(context).getFloat("voz_velocidade", 1.0f)
+        tts?.setSpeechRate(rate.coerceIn(0.5f, 2.0f))
+        val voiceName = prefs(context).getString("voz_nome", null)
+        if (voiceName != null) {
+            try {
+                tts?.voices?.firstOrNull { it.name == voiceName }?.let { tts?.voice = it }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun voiceEnabled(context: Context): Boolean =
+        prefs(context).getBoolean("voz_ativada", true)
+
+    @Synchronized
+    fun setVoiceEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("voz_ativada", enabled).apply()
+        if (!enabled) {
+            pending = null
+            tts?.stop()
+        }
+    }
+
+    @Synchronized
+    fun adjustRate(context: Context, delta: Float): String {
+        val current = prefs(context).getFloat("voz_velocidade", 1.0f)
+        val next = (current + delta).coerceIn(0.5f, 2.0f)
+        prefs(context).edit().putFloat("voz_velocidade", next).apply()
+        tts?.setSpeechRate(next)
+        val label = when {
+            next <= 0.7f -> "bem devagar"
+            next < 0.95f -> "mais devagar"
+            next <= 1.1f -> "na velocidade normal"
+            next < 1.5f -> "mais rápido"
+            else -> "bem rápido"
+        }
+        return "Pronto, vou falar $label."
+    }
+
+    @Synchronized
+    fun cycleVoice(context: Context): String {
+        val engine = tts ?: return "A voz ainda está inicializando. Tente de novo em instantes."
+        val voices = try {
+            engine.voices?.filter {
+                it.locale?.language == "pt" && !it.isNetworkConnectionRequired
+            }?.sortedBy { it.name } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (voices.size < 2) {
+            return "Este aparelho só tem uma voz em português instalada, " +
+                "então não consigo trocar. Dá para instalar outras vozes " +
+                "nas configurações de texto para fala do Android."
+        }
+        val currentName = prefs(context).getString("voz_nome", null)
+        val index = voices.indexOfFirst { it.name == currentName }
+        val next = voices[(index + 1) % voices.size]
+        try {
+            engine.voice = next
+        } catch (_: Exception) {
+            return "Não consegui trocar a voz neste aparelho."
+        }
+        prefs(context).edit().putString("voz_nome", next.name).apply()
+        return "Troquei a voz. Se não gostar, diga “mude sua voz” de novo."
+    }
+
     @Synchronized
     fun speak(text: String) {
+        val context = appContext
+        if (context != null && !voiceEnabled(context)) return
         if (ready) speakLocked(text) else pending = text
     }
 

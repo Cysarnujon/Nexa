@@ -10,7 +10,15 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -307,6 +315,7 @@ class NexaAccessibilityService : AccessibilityService() {
             // continuam funcionando, só o segurar-volume pode falhar.
         }
         registerButtonCallback()
+        registerTriggerListeners()
     }
 
     // Botão flutuante de acessibilidade do sistema (o ícone que já fica
@@ -362,6 +371,7 @@ class NexaAccessibilityService : AccessibilityService() {
         clearInstance()
         cancelHold()
         unregisterButtonCallback()
+        unregisterTriggerListeners()
         return super.onUnbind(intent)
     }
 
@@ -369,6 +379,7 @@ class NexaAccessibilityService : AccessibilityService() {
         clearInstance()
         cancelHold()
         unregisterButtonCallback()
+        unregisterTriggerListeners()
         super.onDestroy()
     }
 
@@ -376,8 +387,167 @@ class NexaAccessibilityService : AccessibilityService() {
         if (instanceRef?.get() === this) instanceRef = null
     }
 
-    /** Não lemos a tela: eventos de acessibilidade são ignorados. */
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    /**
+     * Não lemos a tela. Só usamos a troca de janela para o gatilho
+     * "ao abrir aplicativo" (nome do pacote, sem conteúdo).
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName || pkg == lastForegroundPackage) return
+        lastForegroundPackage = pkg
+        val appLabel = try {
+            packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(pkg, 0)
+            ).toString()
+        } catch (_: Exception) {
+            pkg
+        }
+        fireTriggers("app", appLabel)
+        fireTriggers("app", pkg)
+    }
+
+    // ---------------------------------------------------- gatilhos de automação
+
+    private var lastForegroundPackage: String? = null
+    private var triggerReceiver: BroadcastReceiver? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val lastTriggerAt = mutableMapOf<String, Long>()
+
+    private fun registerTriggerListeners() {
+        if (triggerReceiver != null) return
+        try {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    when (intent.action) {
+                        Intent.ACTION_HEADSET_PLUG -> {
+                            if (intent.getIntExtra("state", 0) == 1) {
+                                fireTriggers("fone", "fone")
+                            }
+                        }
+                        BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                            val device: BluetoothDevice? =
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    intent.getParcelableExtra(
+                                        BluetoothDevice.EXTRA_DEVICE,
+                                        BluetoothDevice::class.java
+                                    )
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                                }
+                            val name = try {
+                                device?.name
+                            } catch (_: SecurityException) {
+                                null
+                            }
+                            if (!name.isNullOrBlank()) fireTriggers("bluetooth", name)
+                        }
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_HEADSET_PLUG)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            }
+            registerReceiver(receiver, filter)
+            triggerReceiver = receiver
+        } catch (_: Exception) {
+            // Sem receiver neste aparelho: gatilhos de fone/Bluetooth não
+            // disparam, o resto continua.
+        }
+        try {
+            val connectivity =
+                getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.postDelayed({ checkWifiTrigger() }, 1500)
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    capabilities: NetworkCapabilities
+                ) {
+                    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        mainHandler.postDelayed({ checkWifiTrigger() }, 1500)
+                    }
+                }
+            }
+            connectivity.registerNetworkCallback(
+                NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .build(),
+                callback
+            )
+            networkCallback = callback
+        } catch (_: Exception) {
+            // Sem callback de rede: gatilho de Wi-Fi não dispara.
+        }
+    }
+
+    private fun checkWifiTrigger() {
+        try {
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            val ssid = wifi.connectionInfo?.ssid
+                ?.trim('"')
+                ?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+                ?: return
+            fireTriggers("wifi", ssid)
+        } catch (_: Exception) {
+            // Sem permissão/SSID oculto: não dispara.
+        }
+    }
+
+    private fun unregisterTriggerListeners() {
+        try {
+            triggerReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Exception) {
+        }
+        triggerReceiver = null
+        try {
+            val connectivity =
+                getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            networkCallback?.let { connectivity.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {
+        }
+        networkCallback = null
+    }
+
+    /** Dispara rotinas dos gatilhos ligados que casam com o evento. */
+    private fun fireTriggers(eventType: String, eventValue: String) {
+        val now = System.currentTimeMillis()
+        val routines = try {
+            NexaRoutineStore.loadRoutines(this)
+        } catch (_: Exception) {
+            return
+        }
+        for (trigger in NexaMemoryStore.triggers(this)) {
+            if (!NexaMemoryCodec.triggerMatches(trigger, eventType, eventValue)) continue
+            // Evita disparo repetido do mesmo gatilho em rajada (ex.:
+            // callbacks de rede seguidos): no máximo 1x a cada 60 s.
+            val last = lastTriggerAt[trigger.id.toString()] ?: 0L
+            if (now - last < 60_000L) continue
+            lastTriggerAt[trigger.id.toString()] = now
+            val routine = routines.firstOrNull {
+                CommandParser.normalize(it.name) ==
+                    CommandParser.normalize(trigger.routineName)
+            } ?: continue
+            try {
+                startActivity(
+                    Intent(this, NexaStripActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(MainActivity.EXTRA_ROUTINE_ID, routine.id)
+                    }
+                )
+            } catch (_: Exception) {
+                // Abertura barrada em segundo plano: sem notificação aqui
+                // para não virar spam; o gatilho tenta no próximo evento.
+            }
+        }
+    }
 
     override fun onInterrupt() = Unit
 

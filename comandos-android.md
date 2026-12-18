@@ -89,11 +89,11 @@ Legenda:
 
 | Comando | Estado | Como o Nexa faz |
 | --- | --- | --- |
-| Reproduzir / pausar música | ✅ | Teclas de mídia do sistema ("toca música", "pausa a música") |
+| Reproduzir / pausar música | ✅ | Arquivos do aparelho no player interno ("toca música", "toca <artista>", "minhas músicas"); permissão de áudios pedida na hora |
 | Próxima / anterior | ✅ | "próxima música", "música anterior" |
 | Avançar / retroceder áudio | ✅ | Teclas de avanço/retrocesso |
 | Volume da mídia +/− | ✅ | "volume da mídia" |
-| Reproduzir playlist / vídeo específicos | ⏳ | Depende do app de música; fase seguinte |
+| Reproduzir música específica | ✅ | Busca por título/artista nos arquivos do aparelho |
 | Ativar legendas | ⏳ | Depende do app que está tocando |
 
 ## 6. Tela e navegação
@@ -183,3 +183,19 @@ Legenda:
 
 ✅ Ligar/desligar, volume, mudo, canal, Netflix/YouTube/Prime, home,
 voltar, pausar/continuar — por voz, com pareamento próprio do Nexa.
+
+
+## 14. Memória, aprendizado, voz e gatilhos
+
+| Comando | Estado | Observação |
+| --- | --- | --- |
+| Lembrar / salvar na memória | ✅ | "lembra que…", categorias, tudo local |
+| O que você lembra de mim / ontem / continue | ✅ | Aba Memória para ver e apagar |
+| Esquecer / desligar a memória | ✅ | Privacidade: interruptor e apagar tudo |
+| Aprender comando | ✅ | Botão Ensinar nas não entendidas ou "quando eu disser X, faça Y" |
+| Fale devagar/rápido, repita, mude a voz | ✅ | Velocidade e voz guardadas |
+| Responda por texto/por voz | ✅ | Liga/desliga a fala |
+| Gatilhos fone/Wi-Fi/Bluetooth/app | 🔐 | Aba Rotinas; precisa acessibilidade ligada |
+| Abrir site pelo endereço | ✅ | "abre o site exemplo.com" |
+| WhatsApp por voz | ✅ | Confirmação falada; abre conversa pronta, envio é toque seu |
+| Fechar aplicativo | 🔐 | Sai para a tela inicial; Android não fecha outro app de vez |
