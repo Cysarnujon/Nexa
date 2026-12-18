@@ -42,22 +42,16 @@ jobs:
           mkdir -p app/src/main/res/mipmap-anydpi-v26
           mkdir -p app/src/test/java/com/nexus/nexa
 
-          # Copia todos os fontes Kotlin da raiz para o source set Android.
-          # Isso evita que um novo módulo/classe seja esquecido na lista manual.
-          shopt -s nullglob
-          kotlin_sources=(./*.kt)
-          if [ ${#kotlin_sources[@]} -eq 0 ]; then
-            echo "::error::Nenhum arquivo Kotlin encontrado na raiz."
-            exit 1
-          fi
-          for source in "${kotlin_sources[@]}"; do
-            echo "Incluindo fonte: $source"
-            cp "$source" app/src/main/java/com/nexus/nexa/
-          done
-          test -s app/src/main/java/com/nexus/nexa/NexaCommandLibrary.kt || {
-            echo "::error::NexaCommandLibrary.kt não foi incluído no projeto Android."
-            exit 1
-          }
+          cp MainActivity.kt app/src/main/java/com/nexus/nexa/MainActivity.kt
+          cp NexaStripActivity.kt app/src/main/java/com/nexus/nexa/NexaStripActivity.kt
+          cp CommandParser.kt app/src/main/java/com/nexus/nexa/CommandParser.kt
+          cp NexaCommandLibrary.kt app/src/main/java/com/nexus/nexa/NexaCommandLibrary.kt
+          cp NexaRoutines.kt app/src/main/java/com/nexus/nexa/NexaRoutines.kt
+          cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
+          cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
+          cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
+          cp NexaAccessibilityService.kt app/src/main/java/com/nexus/nexa/NexaAccessibilityService.kt
+          cp NexaNotificationService.kt app/src/main/java/com/nexus/nexa/NexaNotificationService.kt
           cp tests/CommandParserTest.kt app/src/test/java/com/nexus/nexa/CommandParserTest.kt
 
           cat << 'EOF' > gradle.properties
@@ -297,6 +291,10 @@ jobs:
                    a abertura direta em segundo plano -->
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+              <!-- Rotinas agendadas: alarme exato (concedido na tela do
+                   sistema no Android 12+) e reagendar ao reiniciar -->
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
               <!-- Visibilidade de pacotes (Android 11+): apps lançáveis para
                    "abre o <app>", serviço de reconhecimento de voz e os
@@ -423,6 +421,20 @@ jobs:
                           <action android:name="android.service.notification.NotificationListenerService" />
                       </intent-filter>
                   </service>
+                  <!-- Rotinas agendadas: disparo do AlarmManager e boot
+                       (reagenda tudo ao reiniciar/atualizar o app) -->
+                  <receiver
+                      android:name=".NexaRoutineBootReceiver"
+                      android:exported="true"
+                      android:label="Rotinas do Nexa">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                      </intent-filter>
+                  </receiver>
+                  <receiver
+                      android:name=".NexaRoutineReceiver"
+                      android:exported="false" />
               </application>
           </manifest>
           EOF
@@ -501,22 +513,7 @@ jobs:
           PYEOF
 
       - name: Executar testes unitários
-        shell: bash
-        run: |
-          set -o pipefail
-          for attempt in 1 2 3; do
-            echo "Tentativa ${attempt}/3 de testes unitários"
-            if ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon --stacktrace; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              wait_seconds=$((attempt * 30))
-              echo "Testes falharam. Aguardando ${wait_seconds}s antes de tentar novamente."
-              sleep "$wait_seconds"
-            fi
-          done
-          echo "Falha nos testes após 3 tentativas."
-          exit 1
+        run: ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon --stacktrace
 
       - name: Compilar APK Release (com novas tentativas para falhas temporárias do Maven)
         shell: bash
