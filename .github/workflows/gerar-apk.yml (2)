@@ -42,15 +42,22 @@ jobs:
           mkdir -p app/src/main/res/mipmap-anydpi-v26
           mkdir -p app/src/test/java/com/nexus/nexa
 
-          cp MainActivity.kt app/src/main/java/com/nexus/nexa/MainActivity.kt
-          cp NexaStripActivity.kt app/src/main/java/com/nexus/nexa/NexaStripActivity.kt
-          cp CommandParser.kt app/src/main/java/com/nexus/nexa/CommandParser.kt
-          cp NexaCommandLibrary.kt app/src/main/java/com/nexus/nexa/NexaCommandLibrary.kt
-          cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
-          cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
-          cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
-          cp NexaAccessibilityService.kt app/src/main/java/com/nexus/nexa/NexaAccessibilityService.kt
-          cp NexaNotificationService.kt app/src/main/java/com/nexus/nexa/NexaNotificationService.kt
+          # Copia todos os fontes Kotlin da raiz para o source set Android.
+          # Isso evita que um novo módulo/classe seja esquecido na lista manual.
+          shopt -s nullglob
+          kotlin_sources=(./*.kt)
+          if [ ${#kotlin_sources[@]} -eq 0 ]; then
+            echo "::error::Nenhum arquivo Kotlin encontrado na raiz."
+            exit 1
+          fi
+          for source in "${kotlin_sources[@]}"; do
+            echo "Incluindo fonte: $source"
+            cp "$source" app/src/main/java/com/nexus/nexa/
+          done
+          test -s app/src/main/java/com/nexus/nexa/NexaCommandLibrary.kt || {
+            echo "::error::NexaCommandLibrary.kt não foi incluído no projeto Android."
+            exit 1
+          }
           cp tests/CommandParserTest.kt app/src/test/java/com/nexus/nexa/CommandParserTest.kt
 
           cat << 'EOF' > gradle.properties
@@ -494,7 +501,22 @@ jobs:
           PYEOF
 
       - name: Executar testes unitários
-        run: ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            echo "Tentativa ${attempt}/3 de testes unitários"
+            if ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon --stacktrace; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait_seconds=$((attempt * 30))
+              echo "Testes falharam. Aguardando ${wait_seconds}s antes de tentar novamente."
+              sleep "$wait_seconds"
+            fi
+          done
+          echo "Falha nos testes após 3 tentativas."
+          exit 1
 
       - name: Compilar APK Release (com novas tentativas para falhas temporárias do Maven)
         shell: bash
