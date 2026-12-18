@@ -1,0 +1,682 @@
+package com.nexus.nexa
+
+/**
+ * Parser de comandos por regra (pt-BR) do Nexa — lógica pura, sem Android.
+ *
+ * Decisões de ambiguidade (documentadas para quem consome a API):
+ * - "liga"/"desliga" sozinhos são ambíguos -> [NexaCommand.Unknown].
+ *   Só viram TV com alvo explícito ("liga a tv", "liga pra tv").
+ * - "pausa"/"continua"/"dá play"/"retoma" sozinhos são comandos de TV
+ *   (é o único alvo de mídia da v1).
+ * - "volta"/"home"/"tela inicial" sozinhos NÃO são TV: precisam de "na tv"/
+ *   "da tv" ("volta na tv", "home da tv"), senão Unknown.
+ * - "abre o youtube" (sem "na tv") abre no celular ([NexaCommand.OpenApp]);
+ *   "abre o youtube na tv" é [NexaCommand.TvOpenApp]. App desconhecido
+ *   "na tv" (ex.: "abre o spotify na tv") -> Unknown, porque a API de TV só
+ *   conhece netflix/youtube/prime.
+ * - "que dia é hoje" -> [NexaCommand.WhatDate]; só "que dia da semana..."
+ *   -> [NexaCommand.WhatDay].
+ * - Alarme: o dia ("amanhã", "hoje") é ignorado — a API não tem data, só
+ *   hora/minuto. "7 da noite" vira 19h, "meio-dia" 12h, "meia-noite" 0h.
+ * - "canal 5"/"põe no canal 5" -> Unknown: não existe comando de canal
+ *   direto na API, só subir/descer.
+ * - Volume sem número sobe/desce 1 passo. "aumenta o volume em 5" = +5
+ *   passos; "aumenta o volume pra 30" = define em 30 ([NexaCommand.TvVolumeSet]).
+ * - Mudo é alternância: "tira do mudo" também retorna [NexaCommand.TvMute].
+ * - Timer sem unidade ("timer de 10") -> Unknown (ambíguo).
+ * - "me acorda em 10 minutos"/"alarme em 10 minutos" vira timer, não alarme.
+ * - Nomes (app/contato), consultas de busca e rótulos voltam normalizados:
+ *   minúsculas e sem acento (ver [CommandParser.normalize]), prontos para
+ *   casar com nomes de apps/contatos também normalizados.
+ */
+sealed class NexaCommand {
+    data class TvPower(val turnOn: Boolean?) : NexaCommand() // null = alternar
+    data class TvVolumeUp(val steps: Int) : NexaCommand()
+    data class TvVolumeDown(val steps: Int) : NexaCommand()
+    object TvMute : NexaCommand()
+    data class TvVolumeSet(val level: Int) : NexaCommand()
+    data class TvChannelUp(val steps: Int) : NexaCommand()
+    data class TvChannelDown(val steps: Int) : NexaCommand()
+    data class TvOpenApp(val app: String) : NexaCommand() // "netflix" | "youtube" | "prime"
+    object TvHome : NexaCommand()
+    object TvBack : NexaCommand()
+    object TvPause : NexaCommand()
+    object TvPlay : NexaCommand()
+    data class OpenApp(val name: String) : NexaCommand()
+    data class CallContact(val name: String) : NexaCommand()
+    data class SetAlarm(val hour: Int, val minute: Int, val label: String?) : NexaCommand()
+    data class SetTimer(val seconds: Int, val label: String?) : NexaCommand()
+    data class WebSearch(val query: String) : NexaCommand()
+    data class YoutubeSearch(val query: String) : NexaCommand()
+    object WhatTime : NexaCommand()
+    object WhatDate : NexaCommand()
+    object WhatDay : NexaCommand()
+    object Help : NexaCommand()
+    data class Unknown(val original: String) : NexaCommand()
+}
+
+object CommandParser {
+
+    /**
+     * Minúsculas, sem acentos, pontuação vira espaço, espaços colapsados.
+     * Ex.: "Você pode LIGAR a TV?!" -> "voce pode ligar a tv";
+     * "7:30" -> "7 30"; "prime-video" -> "prime video".
+     * Público para reusar ao casar nome de app/contato.
+     */
+    fun normalize(text: String): String {
+        val sb = StringBuilder(text.length)
+        for (ch in text.lowercase()) {
+            val plain = ACCENTS[ch] ?: ch
+            sb.append(if (plain.isLetterOrDigit()) plain else ' ')
+        }
+        return sb.toString().split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    fun parse(raw: String): NexaCommand {
+        val text = stripAffixes(normalize(raw))
+        if (text.isEmpty()) return NexaCommand.Unknown(raw)
+
+        parseInfo(text)?.let { return it }
+        parseSearch(text, raw)?.let { return it }
+        parseTvApp(text, raw)?.let { return it }
+        if (isAlarmTrigger(text)) return parseAlarm(text) ?: NexaCommand.Unknown(raw)
+        if (isTimerTrigger(text)) return parseTimer(text) ?: NexaCommand.Unknown(raw)
+        parseTv(text, raw)?.let { return it }
+        parseOpenApp(text, raw)?.let { return it }
+        parseCall(text, raw)?.let { return it }
+        return NexaCommand.Unknown(raw)
+    }
+
+    // ------------------------------------------------------------------ base
+
+    private val ACCENTS: Map<Char, Char> = buildMap {
+        for (c in "àáâãäå") put(c, 'a')
+        for (c in "èéêë") put(c, 'e')
+        for (c in "ìíîï") put(c, 'i')
+        for (c in "òóôõö") put(c, 'o')
+        for (c in "ùúûü") put(c, 'u')
+        put('ç', 'c'); put('ñ', 'n'); put('ý', 'y'); put('ÿ', 'y')
+    }
+
+    /** Remove prefixos ("nexa", "por favor", "você pode", "quero que você"...) e sufixos equivalentes. */
+    private fun stripAffixes(input: String): String {
+        var text = input
+        val prefixes = listOf(
+            "eu quero que voce", "quero que voce", "voce pode", "voce consegue",
+            "por favor", "por gentileza", "ei nexa", "oi nexa", "ola nexa",
+            "nexa", "pode", "consegue", "quero"
+        )
+        val suffixes = listOf(" por favor", " por gentileza", " para mim", " pra mim", " nexa")
+        var changed = true
+        while (changed && text.isNotEmpty()) {
+            changed = false
+            for (p in prefixes) {
+                if (text == p) { text = ""; changed = true; break }
+                if (text.startsWith("$p ")) { text = text.removePrefix("$p "); changed = true; break }
+            }
+            if (changed) continue
+            for (s in suffixes) {
+                if (text.endsWith(s) && text.length > s.length) {
+                    text = text.removeSuffix(s); changed = true; break
+                }
+            }
+        }
+        return text.trim()
+    }
+
+    private val NUMBER_WORDS: Map<String, Int> = mapOf(
+        "zero" to 0, "um" to 1, "uma" to 1, "dois" to 2, "duas" to 2, "tres" to 3,
+        "quatro" to 4, "cinco" to 5, "seis" to 6, "sete" to 7, "oito" to 8,
+        "nove" to 9, "dez" to 10, "onze" to 11, "doze" to 12, "treze" to 13,
+        "quatorze" to 14, "catorze" to 14, "quinze" to 15, "dezesseis" to 16,
+        "dezessete" to 17, "dezoito" to 18, "dezenove" to 19, "vinte" to 20,
+        "trinta" to 30, "quarenta" to 40, "cinquenta" to 50, "sessenta" to 60,
+        "setenta" to 70, "oitenta" to 80, "noventa" to 90, "cem" to 100, "cento" to 100
+    )
+
+    /** Número (dígitos ou extenso, incl. composto "vinte e três") em [i]. Retorna valor to tokens consumidos. */
+    private fun parseNumberAt(tokens: List<String>, i: Int): Pair<Int, Int>? {
+        if (i !in tokens.indices) return null
+        val token = tokens[i]
+        token.toIntOrNull()?.let { return it to 1 }
+        val value = NUMBER_WORDS[token] ?: return null
+        // Composto: dezena + "e" + unidade ("vinte e tres", "quarenta e cinco").
+        if (value in 20..90 && value % 10 == 0 && i + 2 < tokens.size && tokens[i + 1] == "e") {
+            val unit = NUMBER_WORDS[tokens[i + 2]]
+            if (unit != null && unit in 1..9) return (value + unit) to 3
+        }
+        return value to 1
+    }
+
+    private fun firstNumber(tokens: List<String>): Int? {
+        for (i in tokens.indices) parseNumberAt(tokens, i)?.let { return it.first }
+        return null
+    }
+
+    private fun stripLeadingWords(tokens: List<String>, words: Set<String>): List<String> {
+        var i = 0
+        while (i < tokens.size && tokens[i] in words) i++
+        return tokens.drop(i)
+    }
+
+    // ------------------------------------------------------- hora/data/ajuda
+
+    private fun parseInfo(text: String): NexaCommand? {
+        val help = setOf(
+            "ajuda", "me ajuda", "me ajudar", "preciso de ajuda", "comandos",
+            "quais comandos", "quais sao os comandos", "lista de comandos",
+            "o que voce sabe fazer", "o que voce pode fazer", "o que voce faz",
+            "quais comandos voce sabe", "quais comandos voce conhece"
+        )
+        if (text in help) return NexaCommand.Help
+        if (text.startsWith("quais comandos") || text.startsWith("o que voce sabe")) return NexaCommand.Help
+
+        // Dia da semana antes de data: "que dia da semana é hoje" != "que dia é hoje".
+        if ("dia da semana" in text && (text.startsWith("que") || text.startsWith("qual"))) {
+            return NexaCommand.WhatDay
+        }
+        val timePhrases = listOf(
+            "que horas sao", "que horas e", "que hora e", "qual a hora", "qual e a hora",
+            "me diz as horas", "me fala as horas", "me diz que horas", "horas"
+        )
+        if (timePhrases.any { text == it || text.startsWith("$it ") }) return NexaCommand.WhatTime
+        val datePhrases = listOf(
+            "qual a data de hoje", "qual e a data de hoje", "qual a data", "qual e a data",
+            "que data e hoje", "que dia e hoje", "data de hoje", "que dia e"
+        )
+        if (datePhrases.any { text == it || text.startsWith("$it ") }) return NexaCommand.WhatDate
+        return null
+    }
+
+    // ----------------------------------------------------------------- busca
+
+    private fun parseSearch(text: String, raw: String): NexaCommand? {
+        val tokens = text.split(' ').toMutableList()
+        // "faz uma pesquisa por x" / "faz uma busca por x"
+        if (tokens.size >= 3 && tokens[0] == "faz" && tokens[1] in setOf("uma", "um") &&
+            tokens[2] in setOf("pesquisa", "busca", "procura")
+        ) {
+            tokens.subList(0, 2).clear()
+            tokens[0] = "pesquisa"
+        }
+        val verbs = setOf(
+            "pesquisa", "pesquisar", "pesquise", "procura", "procurar", "procure",
+            "busca", "buscar", "busque", "googleia", "googla"
+        )
+        if (tokens[0] == "google" && tokens.size > 1) {
+            return NexaCommand.WebSearch(tokens.drop(1).joinToString(" "))
+        }
+        if (tokens[0] !in verbs) return null
+        var rest = tokens.drop(1)
+        var youtube = false
+        when {
+            rest.size >= 2 && rest[0] == "no" && rest[1] == "youtube" -> { youtube = true; rest = rest.drop(2) }
+            rest.size >= 2 && rest[0] == "no" && rest[1] == "google" -> rest = rest.drop(2)
+            rest.size >= 2 && rest[0] == "na" && rest[1] in setOf("internet", "web") -> rest = rest.drop(2)
+            rest.size >= 2 && rest[rest.size - 2] == "no" && rest.last() == "youtube" -> {
+                youtube = true; rest = rest.dropLast(2)
+            }
+            rest.size >= 2 && rest[rest.size - 2] == "no" && rest.last() == "google" -> rest = rest.dropLast(2)
+            rest.size >= 2 && rest[rest.size - 2] == "na" && rest.last() in setOf("internet", "web") ->
+                rest = rest.dropLast(2)
+        }
+        rest = stripLeadingWords(rest, setOf("por"))
+        if (rest.isEmpty()) return NexaCommand.Unknown(raw)
+        val query = rest.joinToString(" ")
+        return if (youtube) NexaCommand.YoutubeSearch(query) else NexaCommand.WebSearch(query)
+    }
+
+    // -------------------------------------------------------------- app na TV
+
+    private fun parseTvApp(text: String, raw: String): NexaCommand? {
+        val tokens = text.split(' ')
+        val onTv = (0 until tokens.size - 1).any {
+            tokens[it] == "na" && tokens[it + 1] in setOf("tv", "televisao")
+        }
+        if (!onTv) return null
+        val app = when {
+            "netflix" in tokens -> "netflix"
+            "youtube" in tokens -> "youtube"
+            "prime" in tokens || "amazon" in tokens -> "prime"
+            else -> null
+        }
+        val openVerbs = setOf(
+            "abre", "abrir", "abra", "poe", "por", "ponha", "coloca", "colocar", "coloque",
+            "inicia", "iniciar", "inicie", "assiste", "assistir", "liga", "ligar", "ligue"
+        )
+        val startsWithApp = tokens[0] in setOf("netflix", "youtube", "prime", "amazon")
+        if (app != null && (startsWithApp || tokens[0] in openVerbs)) return NexaCommand.TvOpenApp(app)
+        // "abre o spotify na tv": app de TV desconhecido -> Unknown (não abre no celular).
+        if (app == null && tokens[0] in openVerbs) return NexaCommand.Unknown(raw)
+        return null
+    }
+
+    // ---------------------------------------------------------------- alarme
+
+    private val ALARM_NOUN = Regex(
+        """^((cria|criar|crie|coloca|colocar|coloque|poe|por|ponha|define|definir|defina|agenda|agendar|agende|marca|marcar|marque|ativa|ativar|ative|preciso de) )?(um |uma |o |a )?(alarme|despertador)\b.*"""
+    )
+
+    private fun isAlarmTrigger(text: String): Boolean =
+        ALARM_NOUN.matches(text) ||
+            Regex("""^(me acorda|me desperta|acorda me|desperta me)\b.*""").matches(text) ||
+            Regex("""^(acorda|desperta) (as|pras|para|amanha|hoje)\b.*""").matches(text)
+
+    private fun parseAlarm(text: String): NexaCommand? {
+        val tokens = text.split(' ')
+
+        // "me acorda em 10 minutos" / "alarme daqui a 10 minutos" -> timer.
+        val duration = parseDuration(tokens)
+        if (duration != null) {
+            val before = tokens.subList(0, duration.start)
+            if ("em" in before || "daqui" in before) {
+                return NexaCommand.SetTimer(duration.seconds, labelAfter(tokens, duration.end))
+            }
+        }
+
+        // Procura o horário: número precedido de "às/pras/para/a" ou logo após
+        // "alarme/despertador/acorda" (evita pegar o "um" de "um alarme pras 7").
+        val timePreps = setOf("as", "pras", "para", "pra", "a", "ao", "amanha", "hoje")
+        val afterTrigger = setOf("alarme", "despertador", "acorda", "desperta")
+        for (i in tokens.indices) {
+            val prev = tokens.getOrNull(i - 1)
+            if (prev !in timePreps && prev !in afterTrigger) continue
+
+            // "meio-dia" / "meia-noite"
+            if (tokens[i] == "meio" && tokens.getOrNull(i + 1) == "dia") {
+                return alarmResult(tokens, i, i + 2, 12, 0)
+            }
+            if (tokens[i] == "meia" && tokens.getOrNull(i + 1) == "noite") {
+                return alarmResult(tokens, i, i + 2, 0, 0)
+            }
+
+            // "7h30" / "19h"
+            Regex("""(\d{1,2})h(\d{1,2})?""").matchEntire(tokens[i])?.let { m ->
+                val hour = m.groupValues[1].toInt()
+                val minute = m.groupValues[2].toIntOrNull() ?: 0
+                return finishAlarm(tokens, i, i + 1, hour, minute)
+            }
+
+            val (hour, used) = parseNumberAt(tokens, i) ?: continue
+            var end = i + used
+            var minute = 0
+            var minuteGiven = false
+            when {
+                tokens.getOrNull(end) in setOf("hora", "horas") -> {
+                    end++
+                    if (tokens.getOrNull(end) == "e") {
+                        val parsed = parseMinutePart(tokens, end + 1) ?: return null
+                        minute = parsed.first; end = parsed.second; minuteGiven = true
+                    }
+                }
+                tokens.getOrNull(end) == "e" && isMinutePartStart(tokens, end + 1) -> {
+                    val parsed = parseMinutePart(tokens, end + 1) ?: return null
+                    minute = parsed.first; end = parsed.second; minuteGiven = true
+                }
+                // "7:30" normaliza para "7 30"
+                tokens[i].toIntOrNull() != null && tokens.getOrNull(end)?.toIntOrNull() != null -> {
+                    minute = tokens[end].toInt(); end++; minuteGiven = true
+                }
+            }
+            if (minuteGiven && minute !in 0..59) return null
+            return finishAlarm(tokens, i, end, hour, minute)
+        }
+        return null
+    }
+
+    private fun isMinutePartStart(tokens: List<String>, i: Int): Boolean =
+        tokens.getOrNull(i) == "meia" || parseNumberAt(tokens, i) != null
+
+    /** Parte dos minutos após o "e": "meia" (:30), "um quarto" (:15) ou número [minutos]. */
+    private fun parseMinutePart(tokens: List<String>, i: Int): Pair<Int, Int>? {
+        if (tokens.getOrNull(i) == "meia") return 30 to (i + 1)
+        if (tokens.getOrNull(i) == "um" && tokens.getOrNull(i + 1) == "quarto") return 15 to (i + 2)
+        val (minute, used) = parseNumberAt(tokens, i) ?: return null
+        var end = i + used
+        if (tokens.getOrNull(end) in setOf("minuto", "minutos")) end++
+        return minute to end
+    }
+
+    private fun finishAlarm(
+        tokens: List<String>, start: Int, endIn: Int, hourIn: Int, minute: Int
+    ): NexaCommand? {
+        if (hourIn !in 0..23 || minute !in 0..59) return null
+        var hour = hourIn
+        var end = endIn
+        // Período do dia: "7 da noite" -> 19h, "12 da noite" -> 0h, "12 da tarde" -> 12h.
+        val period = when {
+            tokens.getOrNull(end) in setOf("da", "de") &&
+                tokens.getOrNull(end + 1) in setOf("manha", "madrugada", "tarde", "noite") -> {
+                val p = tokens[end + 1]; end += 2; p
+            }
+            else -> null
+        }
+        when (period) {
+            "tarde", "noite" -> {
+                if (hour in 1..11) hour += 12
+                else if (hour == 12 && period == "noite") hour = 0
+            }
+            "madrugada" -> if (hour == 12) hour = 0
+        }
+        return alarmResult(tokens, start, end, hour, minute)
+    }
+
+    private fun alarmResult(
+        tokens: List<String>, timeStart: Int, timeEnd: Int, hour: Int, minute: Int
+    ): NexaCommand {
+        var label = chamadoLabel(tokens)
+        if (label == null) {
+            // Rótulo após o horário: "alarme pras 7 para academia" (ignora "amanhã"/"em ponto").
+            val rest = stripLeadingWords(tokens.drop(timeEnd), setOf("para", "pra", "de"))
+                .filter { it !in setOf("amanha", "hoje") }
+            if (rest.isNotEmpty() && rest != listOf("em", "ponto")) label = rest.joinToString(" ")
+        }
+        if (label == null) {
+            // Rótulo antes do horário: "alarme de academia pras 7".
+            val noun = tokens.indexOfFirst { it in setOf("alarme", "despertador") }
+            if (noun >= 0 && timeStart - 1 > noun + 1) {
+                val segment = stripLeadingWords(
+                    tokens.subList(noun + 1, timeStart - 1), setOf("de", "para", "pra")
+                ).filter { it !in setOf("amanha", "hoje") }
+                if (segment.isNotEmpty()) label = segment.joinToString(" ")
+            }
+        }
+        return NexaCommand.SetAlarm(hour, minute, label)
+    }
+
+    /** "chamado X" em qualquer posição; X vai até a preposição do horário ou o fim. */
+    private fun chamadoLabel(tokens: List<String>): String? {
+        val idx = tokens.indexOfFirst { it in setOf("chamado", "chamada") }
+        if (idx < 0) return null
+        val rest = tokens.drop(idx + 1).takeWhile { it !in setOf("as", "pras", "amanha", "hoje") }
+        val cleaned = rest.dropLastWhile { it in setOf("para", "pra", "de") }
+        return cleaned.joinToString(" ").ifEmpty { null }
+    }
+
+    // ----------------------------------------------------------------- timer
+
+    private val TIMER_NOUN = Regex(
+        """^((cria|criar|crie|coloca|colocar|coloque|poe|por|ponha|define|definir|defina|inicia|iniciar|inicie|comeca|comecar|comece|ativa|ativar|ative) )?(um |uma |o |a )?(timer|temporizador|cronometro|contagem( regressiva)?)\b.*"""
+    )
+
+    private fun isTimerTrigger(text: String): Boolean =
+        TIMER_NOUN.matches(text) ||
+            Regex("""^(me avisa|me lembra|avisa me|lembra me) (em|daqui)\b.*""").matches(text)
+
+    private fun parseTimer(text: String): NexaCommand? {
+        val tokens = text.split(' ')
+        val duration = parseDuration(tokens) ?: return null
+        if (duration.seconds <= 0) return null
+        val label = chamadoLabel(tokens) ?: labelAfter(tokens, duration.end)
+        return NexaCommand.SetTimer(duration.seconds, label)
+    }
+
+    private data class Duration(val seconds: Int, val start: Int, val end: Int)
+
+    /**
+     * Duração composta: "1 hora e 30 minutos", "meia hora", "uma hora e meia",
+     * "um minuto e meio", "dez minutos", "90 segundos", "1h30".
+     */
+    private fun parseDuration(tokens: List<String>): Duration? {
+        val units = mapOf(
+            "segundo" to 1, "segundos" to 1, "seg" to 1,
+            "minuto" to 60, "minutos" to 60, "min" to 60,
+            "hora" to 3600, "horas" to 3600
+        )
+        var i = 0
+        while (i < tokens.size) {
+            var total = 0
+            var lastUnit = 0
+            var end = i
+            var found = false
+
+            // Primeiro componente a partir de i.
+            when {
+                tokens[i] in setOf("meia", "meio") && tokens.getOrNull(i + 1) in setOf("hora", "horas") -> {
+                    total = 1800; lastUnit = 3600; end = i + 2; found = true
+                }
+                else -> {
+                    val compact = Regex("""(\d+)h(\d{1,2})""").matchEntire(tokens[i])
+                    val suffixed = Regex("""(\d+)(h|min|s)""").matchEntire(tokens[i])
+                    val number = parseNumberAt(tokens, i)
+                    when {
+                        compact != null -> {
+                            total = compact.groupValues[1].toInt() * 3600 +
+                                compact.groupValues[2].toInt() * 60
+                            lastUnit = 60; end = i + 1; found = true
+                        }
+                        suffixed != null -> {
+                            lastUnit = when (suffixed.groupValues[2]) {
+                                "h" -> 3600; "min" -> 60; else -> 1
+                            }
+                            total = suffixed.groupValues[1].toInt() * lastUnit
+                            end = i + 1; found = true
+                        }
+                        number != null && tokens.getOrNull(i + number.second) in units -> {
+                            lastUnit = units.getValue(tokens[i + number.second])
+                            total = number.first * lastUnit
+                            end = i + number.second + 1; found = true
+                        }
+                    }
+                }
+            }
+            if (!found) { i++; continue }
+
+            // Componentes seguintes: "e 30 minutos", "e meia" (metade da última
+            // unidade) ou direto "1 hora 30 minutos".
+            while (true) {
+                var j = end
+                if (tokens.getOrNull(j) == "e") j++
+                when {
+                    tokens.getOrNull(j) in setOf("meia", "meio") &&
+                        tokens.getOrNull(j + 1) !in setOf("hora", "horas") && j > end -> {
+                        total += lastUnit / 2; end = j + 1
+                    }
+                    tokens.getOrNull(j) in setOf("meia", "meio") &&
+                        tokens.getOrNull(j + 1) in setOf("hora", "horas") -> {
+                        total += 1800; lastUnit = 3600; end = j + 2
+                    }
+                    else -> {
+                        val number = parseNumberAt(tokens, j)
+                        if (number != null && tokens.getOrNull(j + number.second) in units) {
+                            lastUnit = units.getValue(tokens[j + number.second])
+                            total += number.first * lastUnit
+                            end = j + number.second + 1
+                        } else break
+                    }
+                }
+            }
+            return Duration(total, i, end)
+        }
+        return null
+    }
+
+    /** Rótulo após a duração/horário: "para tirar o bolo", "que o bolo tá pronto", "de sair". */
+    private fun labelAfter(tokens: List<String>, end: Int): String? {
+        val rest = stripLeadingWords(
+            tokens.drop(end), setOf("para", "pra", "que", "de", "chamado", "chamada")
+        )
+        return rest.joinToString(" ").ifEmpty { null }
+    }
+
+    // -------------------------------------------------------------------- TV
+
+    private fun parseTv(text: String, raw: String): NexaCommand? {
+        val tokens = text.split(' ')
+
+        // Mudo (alternância: "tira do mudo" também é TvMute).
+        if ("mudo" in tokens || text == "silencio" ||
+            Regex("""^(silencia|silenciar|silencie|desmuta|desmutar)\b.*""").matches(text) ||
+            Regex("""^(cala|tira o som de|sem som)\b.*\b(tv|televisao)\b.*""").matches(text)
+        ) return NexaCommand.TvMute
+
+        // Volume: definir ("volume 30", "põe o volume em 20", "aumenta o volume pra 30").
+        parseVolumeSet(tokens, raw)?.let { return it }
+
+        // Volume: subir/descer.
+        val upVerbs = setOf("aumenta", "aumentar", "aumente", "sobe", "subir", "suba", "eleva", "elevar", "eleve")
+        val downVerbs = setOf(
+            "abaixa", "abaixar", "abaixe", "diminui", "diminuir", "diminua", "baixa", "baixar",
+            "baixe", "desce", "descer", "desca", "reduz", "reduzir", "reduza"
+        )
+        val hasVolume = "volume" in tokens || "som" in tokens
+        if (hasVolume) {
+            val up = tokens[0] in upVerbs || text.contains("pra cima") || text.contains("para cima") ||
+                tokens[0] == "mais" || text.contains("mais alto")
+            val down = tokens[0] in downVerbs || text.contains("pra baixo") || text.contains("para baixo") ||
+                tokens[0] == "menos" || text.contains("mais baixo")
+            if (up || down) {
+                val steps = firstNumber(tokens) ?: 1
+                if (steps !in 1..100) return NexaCommand.Unknown(raw)
+                return if (up) NexaCommand.TvVolumeUp(steps) else NexaCommand.TvVolumeDown(steps)
+            }
+        }
+
+        // Canal: subir/descer.
+        val channelUp = Regex(""".*\b(proximo|proximos|seguinte) (canal|canais)\b.*""").matches(text) ||
+            Regex("""^canal (proximo|seguinte)\b.*""").matches(text) ||
+            text.contains("canal pra cima") || text.contains("canal para cima") ||
+            (tokens[0] in upVerbs && ("canal" in tokens || "canais" in tokens))
+        val channelDown = Regex(""".*\bcanal (anterior|passado)\b.*""").matches(text) ||
+            text.contains("canal pra baixo") || text.contains("canal para baixo") ||
+            text.contains("canal pra tras") ||
+            (tokens[0] in downVerbs && ("canal" in tokens || "canais" in tokens)) ||
+            Regex("""^volta (o|um) canal\b.*""").matches(text)
+        if (channelUp || channelDown) {
+            val steps = firstNumber(tokens) ?: 1
+            if (steps !in 1..100) return NexaCommand.Unknown(raw)
+            return if (channelUp) NexaCommand.TvChannelUp(steps) else NexaCommand.TvChannelDown(steps)
+        }
+        // Canal direto não existe na API.
+        if (Regex(""".*\bcanal \d+\b.*""").matches(text) ||
+            Regex("""^(poe|coloca|vai|muda|troca) (no |para o |pro )?canal\b.*""").matches(text)
+        ) return NexaCommand.Unknown(raw)
+
+        // Pausa/play (sozinhos = TV).
+        val mediaRest = setOf(
+            "", "a tv", "na tv", "o video", "o filme", "a reproducao", "isso", "a musica"
+        )
+        Regex("""^(pausa|pausar|pause)( .*)?$""").matchEntire(text)?.let {
+            if ((it.groupValues[2].trim()) in mediaRest) return NexaCommand.TvPause
+        }
+        if (Regex("""^para (a tv|o video|o filme)$""").matches(text)) return NexaCommand.TvPause
+        Regex("""^(continua|continuar|continue|retoma|retomar|retome|despausa|play|da play|dar play|de play|volta a tocar|toca de novo)( .*)?$""")
+            .matchEntire(text)?.let {
+                if ((it.groupValues[2].trim()) in mediaRest) return NexaCommand.TvPlay
+            }
+
+        // Home/voltar (precisam de "tv").
+        if (Regex(""".*\b(home|tela inicial|pagina inicial)\b.*\b(tv|televisao)\b.*""").matches(text) ||
+            Regex(""".*\b(tv|televisao)\b.*\b(home|tela inicial)\b.*""").matches(text)
+        ) return NexaCommand.TvHome
+        if (Regex("""^(volta|voltar|retorna|retornar)\b.*\b(tv|televisao)\b.*""").matches(text) ||
+            Regex(""".*\b(botao voltar|voltar)\b.*\b(tv|televisao)\b.*""").matches(text)
+        ) return NexaCommand.TvBack
+
+        // Liga/desliga/alterna a TV. "liga"/"desliga" sozinhos caem fora (Unknown).
+        if (Regex(""".*\b(liga ou desliga|desliga ou liga|alterna|power)\b.*\b(tv|televisao)\b.*""").matches(text) ||
+            Regex("""^liga desliga (a )?(tv|televisao)\b.*""").matches(text)
+        ) return NexaCommand.TvPower(null)
+        if (Regex("""^(liga|ligar|ligue|acende|acender|acenda) (a |o |pra |para |para a )?(tv|televisao)\b.*""").matches(text) ||
+            Regex("""^(tv|televisao) (liga|ligar)\b.*""").matches(text)
+        ) return NexaCommand.TvPower(true)
+        if (Regex("""^(desliga|desligar|desligue|apaga|apagar|apague) (a |o |pra |para |para a )?(tv|televisao)\b.*""").matches(text) ||
+            Regex("""^(tv|televisao) (desliga|desligar)\b.*""").matches(text)
+        ) return NexaCommand.TvPower(false)
+
+        return null
+    }
+
+    private fun parseVolumeSet(tokens: List<String>, raw: String): NexaCommand? {
+        val setVerbs = setOf(
+            "poe", "por", "ponha", "coloca", "colocar", "coloque", "define", "definir",
+            "defina", "ajusta", "ajustar", "ajuste", "deixa", "deixar", "deixe"
+        )
+        val directionVerbs = setOf(
+            "aumenta", "aumentar", "aumente", "sobe", "subir", "suba",
+            "abaixa", "abaixar", "abaixe", "diminui", "diminuir", "diminua",
+            "baixa", "baixar", "baixe", "desce", "descer", "desca"
+        )
+        // Localiza "volume"/"som" e o que vem depois dele.
+        val volIdx = tokens.indexOfFirst { it in setOf("volume", "som") }
+        if (volIdx < 0) return null
+        var rest = tokens.drop(volIdx + 1)
+        if (rest.size >= 2 && rest[0] == "da" && rest[1] in setOf("tv", "televisao")) rest = rest.drop(2)
+        if (rest.isEmpty()) return null
+
+        val startsWithSetVerb = tokens[0] in setVerbs
+        val startsWithVolume = volIdx == 0
+        val prep = rest[0]
+        val valueTokens: List<String> = when {
+            // "põe o volume em/no/pra 20", "volume em 20", "aumenta o volume pra 30"
+            prep in setOf("em", "no", "na", "para", "pra") &&
+                (startsWithSetVerb || startsWithVolume || (tokens[0] in directionVerbs && prep in setOf("para", "pra"))) ->
+                rest.drop(1)
+            // "volume 30" / "volume da tv 30" / "volume vinte"
+            startsWithVolume -> rest
+            else -> return null
+        }
+        if (valueTokens.isEmpty()) return null
+        if (valueTokens[0] in setOf("cima", "baixo", "alto")) return null // é subir/descer
+        val level = when {
+            valueTokens[0] in setOf("maximo", "maxima") -> 100
+            valueTokens[0] in setOf("minimo", "minima", "zero") -> 0
+            else -> parseNumberAt(valueTokens, 0)?.first ?: return null
+        }
+        if (level !in 0..100) return NexaCommand.Unknown(raw)
+        return NexaCommand.TvVolumeSet(level)
+    }
+
+    // ------------------------------------------------------------ abrir app
+
+    private fun parseOpenApp(text: String, raw: String): NexaCommand? {
+        val match = Regex("""^(abre|abrir|abra|inicia|iniciar|inicie|executa|executar) (.+)$""")
+            .matchEntire(text) ?: return null
+        var name = match.groupValues[2].split(' ')
+        // "abre o whatsapp no celular" -> whatsapp
+        val suffixes = listOf(
+            listOf("no", "meu", "celular"), listOf("no", "celular"),
+            listOf("no", "telefone"), listOf("no", "smartphone")
+        )
+        for (suffix in suffixes) {
+            if (name.size > suffix.size && name.takeLast(suffix.size) == suffix) {
+                name = name.dropLast(suffix.size); break
+            }
+        }
+        name = stripLeadingWords(name, setOf("o", "a", "os", "as", "um", "uma"))
+        // "abre o app do whatsapp" -> whatsapp
+        if (name.size >= 3 && name[0] == "app" && name[1] in setOf("do", "da", "de")) {
+            name = name.drop(2)
+        }
+        if (name.isEmpty() || name == listOf("tv") || name == listOf("televisao")) {
+            return NexaCommand.Unknown(raw)
+        }
+        return NexaCommand.OpenApp(name.joinToString(" "))
+    }
+
+    // ----------------------------------------------------------------- ligar
+
+    private fun parseCall(text: String, raw: String): NexaCommand? {
+        val match = Regex("""^(liga|ligar|ligue|telefona|telefonar|telefone) (pra|para|pro) (.+)$""")
+            .matchEntire(text)
+            ?: Regex("""^faz (uma )?(ligacao|chamada) (pra|para|pro) (.+)$""").matchEntire(text)
+            ?: return null
+        var name = match.groupValues.last().split(' ')
+        val suffixes = listOf(
+            listOf("pelo", "whatsapp"), listOf("no", "whatsapp"),
+            listOf("pelo", "celular"), listOf("pelo", "telefone")
+        )
+        for (suffix in suffixes) {
+            if (name.size > suffix.size && name.takeLast(suffix.size) == suffix) {
+                name = name.dropLast(suffix.size); break
+            }
+        }
+        name = stripLeadingWords(
+            name, setOf("o", "a", "os", "as", "um", "uma", "meu", "minha", "meus", "minhas")
+        )
+        if (name.isEmpty() || name == listOf("tv") || name == listOf("televisao")) {
+            return NexaCommand.Unknown(raw)
+        }
+        return NexaCommand.CallContact(name.joinToString(" "))
+    }
+}

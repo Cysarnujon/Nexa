@@ -1,0 +1,273 @@
+package com.nexus.nexa
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CommandParserTest {
+
+    private fun parse(raw: String) = CommandParser.parse(raw)
+
+    private fun assertUnknown(raw: String) {
+        val result = parse(raw)
+        assertTrue("esperava Unknown para '$raw', veio $result", result is NexaCommand.Unknown)
+        assertEquals(raw, (result as NexaCommand.Unknown).original)
+    }
+
+    // ------------------------------------------------------------- normalize
+
+    @Test
+    fun normalizeRemoveAcentosPontuacaoECaixa() {
+        assertEquals("voce pode ligar a tv", CommandParser.normalize("  Você pode LIGAR a TV?! "))
+        assertEquals("7 30", CommandParser.normalize("7:30"))
+        assertEquals("prime video", CommandParser.normalize("prime-video"))
+        assertEquals("configuracoes", CommandParser.normalize("Configurações"))
+        assertEquals("", CommandParser.normalize("   ...  "))
+    }
+
+    // ---------------------------------------------------------------- prefixos
+
+    @Test
+    fun prefixosOpcionais() {
+        val esperado = NexaCommand.TvPower(true)
+        assertEquals(esperado, parse("Nexa, liga a TV!"))
+        assertEquals(esperado, parse("por favor, liga a tv"))
+        assertEquals(esperado, parse("liga a tv, por favor"))
+        assertEquals(esperado, parse("você pode ligar a tv?"))
+        assertEquals(esperado, parse("quero que você ligue a tv"))
+        assertEquals(NexaCommand.OpenApp("whatsapp"), parse("nexa por favor abre o whatsapp"))
+        assertEquals(NexaCommand.CallContact("mae"), parse("você pode ligar pra mãe?"))
+        assertEquals(NexaCommand.WebSearch("receita de bolo"), parse("quero que você pesquise receita de bolo"))
+    }
+
+    // ---------------------------------------------------------------- TV power
+
+    @Test
+    fun tvPower() {
+        assertEquals(NexaCommand.TvPower(true), parse("liga a tv"))
+        assertEquals(NexaCommand.TvPower(true), parse("LIGA A TELEVISÃO"))
+        assertEquals(NexaCommand.TvPower(true), parse("liga pra tv"))
+        assertEquals(NexaCommand.TvPower(true), parse("acende a tv"))
+        assertEquals(NexaCommand.TvPower(false), parse("desliga a tv"))
+        assertEquals(NexaCommand.TvPower(false), parse("desliga a televisão"))
+        assertEquals(NexaCommand.TvPower(false), parse("você pode desligar a tv"))
+        assertEquals(NexaCommand.TvPower(null), parse("liga ou desliga a tv"))
+        assertEquals(NexaCommand.TvPower(null), parse("alterna a tv"))
+    }
+
+    @Test
+    fun ligaDesligaSozinhosSaoAmbiguos() {
+        assertUnknown("liga")
+        assertUnknown("desliga")
+        assertUnknown("liga a luz")
+        assertUnknown("desliga o ventilador")
+        assertUnknown("abre a tv")
+    }
+
+    // ---------------------------------------------------------------- volume
+
+    @Test
+    fun volumeSobeEDesce() {
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("aumenta o volume"))
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("aumenta o volume da tv"))
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("volume pra cima"))
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("sobe o volume"))
+        assertEquals(NexaCommand.TvVolumeUp(5), parse("aumenta o volume em 5"))
+        assertEquals(NexaCommand.TvVolumeUp(5), parse("aumenta o volume em cinco"))
+        assertEquals(NexaCommand.TvVolumeDown(1), parse("abaixa o volume"))
+        assertEquals(NexaCommand.TvVolumeDown(1), parse("diminui o volume da tv"))
+        assertEquals(NexaCommand.TvVolumeDown(1), parse("volume pra baixo"))
+        assertEquals(NexaCommand.TvVolumeDown(3), parse("abaixa o volume em três"))
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("quero que você aumente o volume"))
+    }
+
+    @Test
+    fun volumeDefinirEMudo() {
+        assertEquals(NexaCommand.TvVolumeSet(30), parse("volume 30"))
+        assertEquals(NexaCommand.TvVolumeSet(20), parse("põe o volume em 20"))
+        assertEquals(NexaCommand.TvVolumeSet(20), parse("coloca o volume da tv no 20"))
+        assertEquals(NexaCommand.TvVolumeSet(25), parse("volume vinte e cinco"))
+        assertEquals(NexaCommand.TvVolumeSet(30), parse("aumenta o volume pra 30"))
+        assertEquals(NexaCommand.TvVolumeSet(100), parse("volume no máximo"))
+        assertEquals(NexaCommand.TvVolumeSet(0), parse("volume zero"))
+        assertUnknown("volume 150")
+        assertUnknown("volume")
+        assertEquals(NexaCommand.TvMute, parse("mudo"))
+        assertEquals(NexaCommand.TvMute, parse("coloca a tv no mudo"))
+        assertEquals(NexaCommand.TvMute, parse("silencia a tv"))
+        assertEquals(NexaCommand.TvMute, parse("tira do mudo"))
+    }
+
+    // ----------------------------------------------------------------- canal
+
+    @Test
+    fun canal() {
+        assertEquals(NexaCommand.TvChannelUp(1), parse("canal pra cima"))
+        assertEquals(NexaCommand.TvChannelUp(1), parse("próximo canal"))
+        assertEquals(NexaCommand.TvChannelUp(1), parse("sobe o canal"))
+        assertEquals(NexaCommand.TvChannelUp(3), parse("sobe 3 canais"))
+        assertEquals(NexaCommand.TvChannelDown(1), parse("canal pra baixo"))
+        assertEquals(NexaCommand.TvChannelDown(1), parse("canal anterior"))
+        assertEquals(NexaCommand.TvChannelDown(1), parse("volta o canal"))
+        assertUnknown("canal 5")
+        assertUnknown("põe no canal 5")
+        assertUnknown("troca de canal")
+    }
+
+    // ------------------------------------------------------------- app na TV
+
+    @Test
+    fun appNaTv() {
+        assertEquals(NexaCommand.TvOpenApp("netflix"), parse("abre a netflix na tv"))
+        assertEquals(NexaCommand.TvOpenApp("netflix"), parse("põe netflix na tv"))
+        assertEquals(NexaCommand.TvOpenApp("netflix"), parse("netflix na tv"))
+        assertEquals(NexaCommand.TvOpenApp("youtube"), parse("abre o youtube na tv"))
+        assertEquals(NexaCommand.TvOpenApp("youtube"), parse("coloca o youtube na televisão"))
+        assertEquals(NexaCommand.TvOpenApp("prime"), parse("abre o prime video na tv"))
+        assertEquals(NexaCommand.TvOpenApp("prime"), parse("põe amazon na tv"))
+        assertEquals(NexaCommand.TvOpenApp("prime"), parse("prime na tv"))
+        assertUnknown("abre o spotify na tv")
+    }
+
+    @Test
+    fun homeVoltarPausaPlay() {
+        assertEquals(NexaCommand.TvHome, parse("home da tv"))
+        assertEquals(NexaCommand.TvHome, parse("vai pra tela inicial da tv"))
+        assertEquals(NexaCommand.TvBack, parse("volta na tv"))
+        assertEquals(NexaCommand.TvPause, parse("pausa a tv"))
+        assertEquals(NexaCommand.TvPause, parse("pausa"))
+        assertEquals(NexaCommand.TvPlay, parse("continua"))
+        assertEquals(NexaCommand.TvPlay, parse("dá play"))
+        assertEquals(NexaCommand.TvPlay, parse("retoma"))
+        assertEquals(NexaCommand.TvPlay, parse("continua a tv"))
+        assertUnknown("volta")
+        assertUnknown("home")
+    }
+
+    // ------------------------------------------------------------- abrir app
+
+    @Test
+    fun abrirAppNoCelular() {
+        assertEquals(NexaCommand.OpenApp("whatsapp"), parse("abre o whatsapp"))
+        assertEquals(NexaCommand.OpenApp("camera"), parse("abrir câmera"))
+        assertEquals(NexaCommand.OpenApp("configuracoes"), parse("abre as configurações"))
+        assertEquals(NexaCommand.OpenApp("youtube"), parse("abre o youtube"))
+        assertEquals(NexaCommand.OpenApp("instagram"), parse("abre o instagram"))
+        assertEquals(NexaCommand.OpenApp("netflix"), parse("abre a netflix"))
+        assertEquals(NexaCommand.OpenApp("google maps"), parse("abre o google maps"))
+        assertEquals(NexaCommand.OpenApp("whatsapp"), parse("você pode abrir o whatsapp"))
+        assertUnknown("abre")
+        assertUnknown("abre o")
+    }
+
+    // ----------------------------------------------------------------- ligar
+
+    @Test
+    fun ligarParaContato() {
+        assertEquals(NexaCommand.CallContact("mae"), parse("liga pra mãe"))
+        assertEquals(NexaCommand.CallContact("joao"), parse("liga para o João"))
+        assertEquals(NexaCommand.CallContact("maria silva"), parse("telefonar para Maria Silva"))
+        assertEquals(NexaCommand.CallContact("pai"), parse("liga pro meu pai"))
+        assertEquals(NexaCommand.CallContact("mae"), parse("quero que você ligue pra minha mãe"))
+        // "liga a tv"/"liga pra tv" são TV, nunca contato.
+        assertEquals(NexaCommand.TvPower(true), parse("liga a tv"))
+        assertEquals(NexaCommand.TvPower(true), parse("liga pra tv"))
+    }
+
+    // ---------------------------------------------------------------- alarme
+
+    @Test
+    fun alarme() {
+        assertEquals(NexaCommand.SetAlarm(7, 0, null), parse("alarme pras 7"))
+        assertEquals(NexaCommand.SetAlarm(6, 30, null), parse("me acorda às 6 e meia"))
+        assertEquals(NexaCommand.SetAlarm(7, 30, null), parse("despertador para 7:30"))
+        assertEquals(NexaCommand.SetAlarm(19, 0, null), parse("alarme às 19 horas"))
+        assertEquals(NexaCommand.SetAlarm(5, 0, null), parse("me acorda amanhã às 5"))
+        assertEquals(NexaCommand.SetAlarm(7, 0, null), parse("alarme pras sete"))
+        assertEquals(NexaCommand.SetAlarm(7, 30, null), parse("alarme pras sete e meia"))
+        assertEquals(NexaCommand.SetAlarm(6, 15, null), parse("me acorda às seis e quinze"))
+        assertEquals(NexaCommand.SetAlarm(19, 0, null), parse("alarme pras 7 da noite"))
+        assertEquals(NexaCommand.SetAlarm(12, 0, null), parse("alarme ao meio-dia"))
+        assertEquals(NexaCommand.SetAlarm(0, 0, null), parse("alarme à meia-noite"))
+        assertEquals(NexaCommand.SetAlarm(7, 30, null), parse("cria um alarme pras 7h30"))
+        assertEquals(NexaCommand.SetAlarm(7, 0, "academia"), parse("alarme pras 7 para academia"))
+        assertEquals(NexaCommand.SetAlarm(7, 0, "academia"), parse("alarme de academia pras 7"))
+    }
+
+    @Test
+    fun alarmeInvalido() {
+        assertUnknown("alarme pras 25")
+        assertUnknown("alarme pras 7 e 75")
+        assertUnknown("alarme")
+        assertUnknown("me acorda")
+        // "abre o alarme" é abrir app, não criar alarme.
+        assertEquals(NexaCommand.OpenApp("alarme"), parse("abre o alarme"))
+    }
+
+    // ----------------------------------------------------------------- timer
+
+    @Test
+    fun timer() {
+        assertEquals(NexaCommand.SetTimer(600, null), parse("timer de 10 minutos"))
+        assertEquals(NexaCommand.SetTimer(3600, null), parse("temporizador de 1 hora"))
+        assertEquals(NexaCommand.SetTimer(300, null), parse("me avisa em 5 minutos"))
+        assertEquals(NexaCommand.SetTimer(30, null), parse("contagem de 30 segundos"))
+        assertEquals(NexaCommand.SetTimer(600, null), parse("timer de dez minutos"))
+        assertEquals(NexaCommand.SetTimer(3600, null), parse("timer de uma hora"))
+        assertEquals(NexaCommand.SetTimer(1800, null), parse("timer de meia hora"))
+        assertEquals(NexaCommand.SetTimer(5400, null), parse("timer de 1 hora e meia"))
+        assertEquals(NexaCommand.SetTimer(5400, null), parse("temporizador de 1 hora e 30 minutos"))
+        assertEquals(NexaCommand.SetTimer(90, null), parse("timer de um minuto e meio"))
+        assertEquals(NexaCommand.SetTimer(600, "tirar o bolo"), parse("me avisa em 10 minutos para tirar o bolo"))
+        // "me acorda em X" é timer, não alarme.
+        assertEquals(NexaCommand.SetTimer(600, null), parse("me acorda em 10 minutos"))
+    }
+
+    @Test
+    fun timerInvalido() {
+        assertUnknown("timer de 10")
+        assertUnknown("timer")
+        assertUnknown("timer de 0 minutos")
+    }
+
+    // ----------------------------------------------------------------- busca
+
+    @Test
+    fun buscaWebEYoutube() {
+        assertEquals(NexaCommand.WebSearch("receita de bolo"), parse("pesquisa receita de bolo"))
+        assertEquals(NexaCommand.WebSearch("gatos"), parse("procura por gatos"))
+        assertEquals(NexaCommand.WebSearch("clima amanha"), parse("busca no google por clima amanhã"))
+        assertEquals(NexaCommand.WebSearch("receita de bolo"), parse("pesquisa por receita de bolo"))
+        assertEquals(NexaCommand.YoutubeSearch("lofi"), parse("procura no youtube por lofi"))
+        assertEquals(NexaCommand.YoutubeSearch("receita"), parse("pesquisa no youtube receita"))
+        assertEquals(NexaCommand.YoutubeSearch("gatos engracados"), parse("procura gatos engraçados no youtube"))
+        assertUnknown("pesquisa")
+        assertUnknown("pesquisa no youtube")
+    }
+
+    // ---------------------------------------------------------- hora/data/dia
+
+    @Test
+    fun horaDataDiaAjuda() {
+        assertEquals(NexaCommand.WhatTime, parse("que horas são?"))
+        assertEquals(NexaCommand.WhatTime, parse("nexa, que horas são"))
+        assertEquals(NexaCommand.WhatDate, parse("que dia é hoje"))
+        assertEquals(NexaCommand.WhatDate, parse("qual a data de hoje"))
+        assertEquals(NexaCommand.WhatDay, parse("que dia da semana é hoje"))
+        assertEquals(NexaCommand.Help, parse("ajuda"))
+        assertEquals(NexaCommand.Help, parse("o que você sabe fazer"))
+        assertEquals(NexaCommand.Help, parse("quais comandos"))
+        assertEquals(NexaCommand.Help, parse("quais são os comandos"))
+    }
+
+    // --------------------------------------------------------------- unknown
+
+    @Test
+    fun desconhecidos() {
+        assertUnknown("")
+        assertUnknown("   ")
+        assertUnknown("blablabla qualquer coisa")
+        assertUnknown("conta uma piada")
+        assertUnknown("qual o sentido da vida")
+    }
+}
