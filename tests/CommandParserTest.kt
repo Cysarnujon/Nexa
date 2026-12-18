@@ -3,6 +3,7 @@ package com.nexus.nexa
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
 
 class CommandParserTest {
 
@@ -391,5 +392,143 @@ class CommandParserTest {
         // Tela de configurações de notificações continua abrindo a tela.
         assertEquals(NexaCommand.OpenSettings("notifications"),
             parse("abre as configurações de notificações"))
+    }
+
+    // ------------------------------------------------------------- rotinas
+
+    @Test
+    fun modosEmbutidos() {
+        assertEquals(NexaCommand.RunRoutine("modo cinema"), parse("modo cinema"))
+        assertEquals(NexaCommand.RunRoutine("modo cinema"), parse("ativa o modo cinema"))
+        assertEquals(NexaCommand.RunRoutine("modo trabalho"), parse("modo trabalho"))
+        assertEquals(NexaCommand.RunRoutine("modo dormir"), parse("modo dormir"))
+        assertEquals(NexaCommand.RunRoutine("modo dormir"), parse("hora de dormir"))
+        assertEquals(
+            NexaCommand.RunRoutine("desligar equipamentos"),
+            parse("desligar equipamentos")
+        )
+        assertEquals(
+            NexaCommand.RunRoutine("desligar equipamentos"),
+            parse("desliga os equipamentos")
+        )
+        assertEquals(
+            NexaCommand.RunRoutine("cheguei em casa"),
+            parse("executa a rotina cheguei em casa")
+        )
+        // Regressões: modos de toque continuam modos de toque.
+        assertEquals(NexaCommand.RingerMode("silent"), parse("modo silencioso"))
+        assertEquals(NexaCommand.RingerMode("vibrate"), parse("modo vibração"))
+        assertEquals(NexaCommand.RingerMode("dnd"), parse("modo não perturbe"))
+    }
+
+    @Test
+    fun agendarRotinaPorVoz() {
+        assertEquals(
+            NexaCommand.ScheduleRoutine("modo dormir", 23, 0, emptyList()),
+            parse("todo dia às 23h modo dormir")
+        )
+        assertEquals(
+            NexaCommand.ScheduleRoutine("modo cinema", 20, 0, emptyList()),
+            parse("agenda o modo cinema para as 20h")
+        )
+        assertEquals(
+            NexaCommand.ScheduleRoutine("modo trabalho", 7, 30, listOf(2, 3, 4, 5, 6)),
+            parse("de segunda a sexta às 7 e meia modo trabalho")
+        )
+        assertEquals(
+            NexaCommand.ScheduleRoutine("modo dormir", 23, 0, listOf(1, 7)),
+            parse("fim de semana às 11 da noite modo dormir")
+        )
+        // Alarme comum continua alarme.
+        assertEquals(NexaCommand.SetAlarm(7, 0, null), parse("alarme para as 7"))
+    }
+
+    @Test
+    fun proximaExecucaoAgendamento() {
+        // Segunda-feira 2026-12-21 10:00 local.
+        val monday10 = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 21, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        fun at(dayOffset: Int, hour: Int, minute: Int): Long =
+            (monday10.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, dayOffset)
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+            }.timeInMillis
+
+        // Todo dia às 23h: hoje mesmo.
+        assertEquals(
+            at(0, 23, 0),
+            NexaScheduleMath.nextTriggerMillis(monday10.timeInMillis, 23, 0, emptySet())
+        )
+        // Todo dia às 7h: já passou hoje, vai para amanhã.
+        assertEquals(
+            at(1, 7, 0),
+            NexaScheduleMath.nextTriggerMillis(monday10.timeInMillis, 7, 0, emptySet())
+        )
+        // Só sábado às 9h: da segunda, +5 dias.
+        assertEquals(
+            at(5, 9, 0),
+            NexaScheduleMath.nextTriggerMillis(
+                monday10.timeInMillis, 9, 0, setOf(Calendar.SATURDAY)
+            )
+        )
+        // Dias úteis às 7h: terça.
+        assertEquals(
+            at(1, 7, 0),
+            NexaScheduleMath.nextTriggerMillis(
+                monday10.timeInMillis, 7, 0, setOf(2, 3, 4, 5, 6)
+            )
+        )
+        // Exatamente no horário: próxima ocorrência é amanhã (estrito).
+        val at23 = at(0, 23, 0)
+        assertEquals(
+            at(1, 23, 0),
+            NexaScheduleMath.nextTriggerMillis(at23, 23, 0, emptySet())
+        )
+    }
+
+    @Test
+    fun persistenciaRotinasEAgendamentos() {
+        val routines = listOf(
+            NexaRoutine("a", "Cheguei | em casa", listOf("liga a TV", "volume 20")),
+            NexaRoutine("modo-cinema", "Modo cinema", listOf("liga a TV"), builtin = true)
+        )
+        assertEquals(
+            routines,
+            NexaRoutineStore.decodeRoutines(NexaRoutineStore.encodeRoutines(routines))
+        )
+        val schedules = listOf(
+            NexaSchedule("s1", "a", 23, 30, setOf(2, 4, 6), enabled = true),
+            NexaSchedule("s2", "modo-cinema", 20, 0, emptySet(), enabled = false)
+        )
+        assertEquals(
+            schedules,
+            NexaRoutineStore.decodeSchedules(NexaRoutineStore.encodeSchedules(schedules))
+        )
+        // Nome falado casa com ou sem "modo".
+        assertEquals(
+            "modo-cinema",
+            NexaRoutineStore.findBySpokenName(routines, "cinema")?.id
+        )
+        assertEquals(
+            "a",
+            NexaRoutineStore.findBySpokenName(routines, "cheguei | em casa")?.id
+        )
+    }
+
+    @Test
+    fun passosDosModosSaoComandosValidos() {
+        for (routine in NexaRoutineStore.defaultRoutines()) {
+            assertTrue(routine.steps.isNotEmpty())
+            for (step in routine.steps) {
+                val parsed = parse(step)
+                assertTrue(
+                    "passo '$step' de '${routine.name}' virou $parsed",
+                    parsed !is NexaCommand.Unknown
+                )
+            }
+        }
     }
 }

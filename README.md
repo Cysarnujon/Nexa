@@ -6,7 +6,7 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v5 — home limpa, abas e biblioteca de comandos)
+## Estado (v6 — automação e rotinas)
 
 - ✅ **Home limpa**: só o botão grande **FALAR**, barra de digitar
   comando estilo chat (campo + microfone + enviar) e atalhos de comando
@@ -15,6 +15,20 @@ Responde na tela e em voz (TTS em pt-BR).
   recolhível) e **Histórico** (histórico, frases não entendidas e
   exemplos) são abas próprias na barra inferior. Engrenagem no topo
   abre a aba Acessibilidade; sino lê as notificações.
+- ✅ **Automação e rotinas** (aba 🔁 Rotinas): modos embutidos
+  editáveis — **modo cinema** (liga a TV, Netflix, volume 20, brilho 20,
+  não perturbe), **modo trabalho** (vibração, brilho 70, WhatsApp),
+  **modo dormir** (desliga TV e lanterna, silencioso, não perturbe,
+  alarme para as 7) e **desligar equipamentos** (TV, lanterna, música).
+  Passos executam em sequência com progresso na tela e só o resumo
+  falado; passo que falhar não cancela os outros. Editor para criar
+  rotina própria (passos digitados ou escolhidos da biblioteca) —
+  falar o nome executa. **Agendamento** por horário e dias da semana
+  na aba ou por voz ("todo dia às 23h modo dormir",
+  "de segunda a sexta às 7 e meia modo trabalho"): roda mesmo com o
+  app fechado (faixa inferior executa) e reagenda após reiniciar.
+  Horário exato no Android 12+ pede a permissão "alarmes e lembretes"
+  (botão na aba); sem ela, roda numa janela de até 10 minutos.
 - ✅ **Biblioteca de comandos** no menu lateral esquerdo (☰): Android
   (todas as subcategorias do catálogo), TV, YouTube, WhatsApp,
   Navegador e Apps (com os aplicativos instalados, dinâmicos). Cada
@@ -66,6 +80,7 @@ Arquivos na raiz do repositório:
 | `NexaStripActivity.kt` | Faixa inferior que flutua sobre o app atual ao acordar externo |
 | `CommandParser.kt` | Interpreta a frase em pt-BR e vira um comando |
 | `NexaCommandLibrary.kt` | Catálogo da biblioteca de comandos (menu lateral) |
+| `NexaRoutines.kt` | Rotinas/modos, agendamento (AlarmManager) e receptor de boot |
 | `TvProtocol.kt` / `TvClient.kt` | Protocolo e cliente da TV (reaproveitados do Teclado Barra Pro) |
 | `NexaWidget.kt` | Widget + tile de Configurações rápidas |
 | `NexaAccessibilityService.kt` | Acessibilidade opcional: segurar volume + ações globais |
@@ -217,6 +232,7 @@ Nexa avisa e sugere aumentar/diminuir.
 | Internet / estado da rede e do Wi-Fi / multicast | Descobrir, parear e controlar a TV na rede local |
 | Acessibilidade (opcional, ligada na tela do sistema) | Segurar volume/botão flutuante abre a faixa; voltar/home/recentes/painel/captura/bloquear/dividir tela. Não lê a tela |
 | Acesso a notificações (opcional, ligado na tela do sistema) | Ler/limpar/abrir notificações por voz, sem gravar nada |
+| Alarmes exatos (`SCHEDULE_EXACT_ALARM`) + boot (`RECEIVE_BOOT_COMPLETED`) | Rotina agendada no horário certo e reagendada ao reiniciar o celular |
 
 Nada sai do aparelho além do reconhecimento de voz do próprio Android
 (que pode usar a nuvem do Google, conforme o aparelho) e das buscas que

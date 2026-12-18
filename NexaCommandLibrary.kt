@@ -208,9 +208,13 @@ object NexaCommandLibrary {
                 NexaLibrarySubcategory(
                     "Automação",
                     listOf(
-                        soon("Rotinas e sequências", "Ex.: “modo cinema” = TV + Netflix + volume"),
-                        soon("Gatilhos (Wi-Fi, Bluetooth, horário, abrir app)"),
-                        soon("Atalhos e regras condicionais", "Frases não entendidas já ficam guardadas")
+                        ok("Modo cinema", "modo cinema", "TV + Netflix + volume + brilho baixo + não perturbe"),
+                        ok("Modo trabalho", "modo trabalho", "Vibração + brilho + WhatsApp"),
+                        ok("Modo dormir", "modo dormir", "TV desligada + silencioso + alarme"),
+                        ok("Desligar equipamentos", "desligar equipamentos", "TV + lanterna + música"),
+                        model("Agendar rotina por voz", "todo dia às 23h modo dormir", "Troque horário e rotina"),
+                        model("Executar rotina própria", "rotina ", "Complete com o nome criado na aba Rotinas"),
+                        soon("Gatilhos (Wi-Fi, Bluetooth, abrir app)", "Horário já funciona na aba Rotinas")
                     )
                 ),
                 NexaLibrarySubcategory(

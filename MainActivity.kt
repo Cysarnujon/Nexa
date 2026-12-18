@@ -40,10 +40,14 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.app.AlertDialog
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import java.util.Calendar
@@ -72,6 +76,9 @@ open class MainActivity : AppCompatActivity() {
     companion object {
         /** Extra booleano: abrir já ouvindo (widget/tile). */
         const val EXTRA_LISTEN = "com.nexus.nexa.EXTRA_OUVIR"
+
+        /** Extra: executar esta rotina ao abrir (agendamento disparado). */
+        const val EXTRA_ROUTINE_ID = "com.nexus.nexa.EXTRA_ROTINA"
 
         private const val REQ_RECORD_AUDIO = 1
         private const val REQ_READ_CONTACTS = 2
@@ -136,6 +143,8 @@ open class MainActivity : AppCompatActivity() {
     private lateinit var wakeDiagnosticView: TextView
     private lateinit var historyContainer: LinearLayout
     private lateinit var unknownContainer: LinearLayout
+    private var routinesContainer: LinearLayout? = null
+    private var schedulesContainer: LinearLayout? = null
 
     // ---- voz ---------------------------------------------------------------
     private var speechRecognizer: SpeechRecognizer? = null
@@ -187,10 +196,27 @@ open class MainActivity : AppCompatActivity() {
     private var pendingPairHost: String? = null
     private var pendingPairName: String? = null
 
-    /** Comando de TV aguardando a conexão abrir (um por vez, o mais novo). */
-    private var pendingTvCommand: NexaCommand? = null
+    /** Comandos de TV aguardando a conexão abrir (fila: rotinas encadeiam vários). */
+    private val pendingTvCommands = ArrayDeque<NexaCommand>()
     private var pendingTvHeard: String = ""
     private var pendingTvToken = 0
+
+    // ---- rotinas / automação ----------------------------------------------
+    private var routines = mutableListOf<NexaRoutine>()
+    private var schedules = mutableListOf<NexaSchedule>()
+    private var editingRoutineId: String? = null
+    private var routineNameInput: EditText? = null
+    private var routineStepsInput: EditText? = null
+    private var scheduleRoutineSpinner: Spinner? = null
+    private var scheduleHourInput: EditText? = null
+    private var scheduleMinuteInput: EditText? = null
+    private val scheduleDayChips = mutableMapOf<Int, TextView>()
+    private val scheduleSelectedDays = mutableSetOf<Int>()
+    /** Coleta de respostas durante uma rotina (sem falar passo a passo). */
+    private var routineCollecting = false
+    private val routineStepResults = mutableListOf<String>()
+    private var routineRunning = false
+    private var suppressListenOnce = false
 
     private var pendingCallName: String? = null
     private var pendingContactAction: String = "call"
@@ -205,6 +231,11 @@ open class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         loadUnknownPhrases()
+        routines = NexaRoutineStore.loadRoutines(this)
+        schedules = NexaRoutineStore.loadSchedules(this)
+        // Reagenda tudo ao abrir: cobre permissão de alarme exato recém-
+        // concedida e agendamentos criados antes de um reinício.
+        NexaRoutineScheduler.scheduleAll(this)
         loadOrGenerateIdentity()
         setContentView(buildUi())
         initTextToSpeech()
@@ -215,12 +246,14 @@ open class MainActivity : AppCompatActivity() {
         renderServiceStatus()
         // Conectar é ação única ao abrir (se já pareada) — render nunca conecta.
         if (isTvPaired()) connectTv()
+        handleRoutineExtra(intent)
         handleListenExtra(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleRoutineExtra(intent)
         handleListenExtra(intent)
     }
 
@@ -237,6 +270,11 @@ open class MainActivity : AppCompatActivity() {
         // Estado dos serviços relido ao voltar das telas do sistema
         // (acessibilidade / acesso a notificações).
         if (::accessibilityStatusView.isInitialized) renderServiceStatus()
+        // Voltou da tela de alarmes exatos: reagenda com a permissão nova.
+        if (::prefs.isInitialized) {
+            NexaRoutineScheduler.scheduleAll(this)
+            if (currentTab == 4) renderSchedules()
+        }
     }
 
     override fun onPause() {
@@ -262,7 +300,21 @@ open class MainActivity : AppCompatActivity() {
      * EXTRA_LISTEN=true: começa a ouvir (com permissão). Mantido por
      * compatibilidade; a faixa sempre começa ouvindo ao abrir.
      */
+    /** Agendamento disparado: executa a rotina em vez de ouvir. */
+    private fun handleRoutineExtra(intent: Intent?) {
+        val routineId = intent?.getStringExtra(EXTRA_ROUTINE_ID) ?: return
+        intent.removeExtra(EXTRA_ROUTINE_ID)
+        suppressListenOnce = true
+        val routine = routines.firstOrNull { it.id == routineId } ?: return
+        mainHandler.postDelayed({ runRoutine(routine) }, 450)
+    }
+
     protected open fun handleListenExtra(intent: Intent?) {
+        if (suppressListenOnce) {
+            suppressListenOnce = false
+            return
+        }
+        if (intent?.hasExtra(EXTRA_ROUTINE_ID) == true) return
         if (stripMode || intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) {
             // Pequeno atraso para a janela/TTS assentarem antes de ouvir.
             mainHandler.postDelayed({ startListening() }, 350)
@@ -317,7 +369,7 @@ open class MainActivity : AppCompatActivity() {
         }
 
     // ---- navegação (abas + menu lateral) -----------------------------------
-    private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico
+    private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico, 4 rotinas
     private val tabPages = mutableListOf<View>()
     private val tabButtons = mutableListOf<TextView>()
     private var drawerScrim: View? = null
@@ -425,7 +477,8 @@ open class MainActivity : AppCompatActivity() {
         val tvPage = buildTvPage()
         val accessPage = buildAccessibilityPage()
         val historyPage = buildHistoryPage()
-        tabPages.addAll(listOf(homePage, tvPage, accessPage, historyPage))
+        val routinesPage = buildRoutinesPage()
+        tabPages.addAll(listOf(homePage, tvPage, accessPage, historyPage, routinesPage))
         tabPages.forEach { pages.addView(it) }
         shell.addView(
             pages,
@@ -444,7 +497,8 @@ open class MainActivity : AppCompatActivity() {
             "⌂" to "Início",
             "📺" to "TV",
             "♿" to "Acessibilidade",
-            "🕘" to "Histórico"
+            "🕘" to "Histórico",
+            "🔁" to "Rotinas"
         )
         tabs.forEachIndexed { index, (icon, name) ->
             val button = TextView(this).apply {
@@ -527,6 +581,10 @@ open class MainActivity : AppCompatActivity() {
         if (index == 3) {
             renderHistory()
             renderUnknown()
+        }
+        if (index == 4) {
+            renderRoutines()
+            renderSchedules()
         }
     }
 
@@ -926,6 +984,649 @@ open class MainActivity : AppCompatActivity() {
         examplesCard.addView(chipBox)
         root.addView(examplesCard)
         return ScrollView(this).apply { addView(root) }
+    }
+
+    // ---- aba Rotinas (automação) ---------------------------------------------
+
+    private fun buildRoutinesPage(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(28))
+        }
+
+        val intro = card()
+        intro.addView(cardTitle("🔁", "Rotinas e modos"))
+        intro.addView(label(
+            "Fale o nome (“modo cinema”) ou toque em Executar. Cada rotina " +
+                "roda os passos em sequência; passo que falhar não cancela os outros.",
+            13f, COLOR_MUTED
+        ))
+        routinesContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        intro.addView(routinesContainer)
+        val introButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        introButtons.addView(actionButton("Nova rotina", accent = true).apply {
+            setOnClickListener { startRoutineEditor(null) }
+        })
+        introButtons.addView(actionButton("Restaurar modos").apply {
+            setOnClickListener {
+                val existing = routines.map { it.id }.toSet()
+                routines.addAll(
+                    NexaRoutineStore.defaultRoutines().filter { it.id !in existing }
+                )
+                NexaRoutineStore.saveRoutines(this@MainActivity, routines)
+                renderRoutines()
+                refreshScheduleRoutineSpinner()
+                respond("Modos padrão restaurados.", record = false)
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(10) })
+        intro.addView(introButtons)
+        root.addView(intro)
+
+        // Editor (nome + passos, um por linha; dá para puxar da biblioteca).
+        val editor = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        editor.addView(cardTitle("✏️", "Editor de rotina"))
+        routineNameInput = textField("Nome da rotina (ex.: Cheguei em casa)")
+        editor.addView(routineNameInput)
+        routineStepsInput = textField("Passos, um comando por linha").apply {
+            isSingleLine = false
+            minLines = 3
+            gravity = Gravity.TOP
+        }
+        editor.addView(
+            routineStepsInput,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        )
+        val editorButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        editorButtons.addView(actionButton("Adicionar da biblioteca").apply {
+            setOnClickListener { showLibraryStepPicker() }
+        })
+        editorButtons.addView(actionButton("Salvar rotina", accent = true).apply {
+            setOnClickListener { saveRoutineFromEditor() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(10) })
+        editor.addView(editorButtons)
+        root.addView(editor)
+
+        // Agendamento.
+        val scheduleCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        scheduleCard.addView(cardTitle("⏰", "Agendamentos"))
+        scheduleCard.addView(label(
+            "A rotina roda sozinha no horário, mesmo com o app fechado, e " +
+                "volta a agendar depois de reiniciar o celular. Por voz: " +
+                "“todo dia às 23h modo dormir”.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, 0, 0, dp(10)) })
+        schedulesContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scheduleCard.addView(schedulesContainer)
+
+        scheduleRoutineSpinner = Spinner(this)
+        scheduleCard.addView(
+            scheduleRoutineSpinner,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        )
+        val timeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        scheduleHourInput = textField("Hora (0–23)").apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        scheduleMinuteInput = textField("Minuto").apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        timeRow.addView(
+            scheduleHourInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        timeRow.addView(label(" : ", 18f, COLOR_TEXT))
+        timeRow.addView(
+            scheduleMinuteInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        scheduleCard.addView(timeRow)
+
+        val dayRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val dayNames = listOf(
+            Calendar.MONDAY to "seg", Calendar.TUESDAY to "ter",
+            Calendar.WEDNESDAY to "qua", Calendar.THURSDAY to "qui",
+            Calendar.FRIDAY to "sex", Calendar.SATURDAY to "sáb",
+            Calendar.SUNDAY to "dom"
+        )
+        scheduleDayChips.clear()
+        for ((day, name) in dayNames) {
+            val chipView = chip(name) {
+                if (day in scheduleSelectedDays) scheduleSelectedDays.remove(day)
+                else scheduleSelectedDays.add(day)
+                renderScheduleDayChips()
+            }
+            scheduleDayChips[day] = chipView
+            dayRow.addView(
+                chipView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(6) }
+            )
+        }
+        scheduleCard.addView(dayRow)
+        scheduleCard.addView(label(
+            "Sem dia marcado = todo dia.",
+            12f, COLOR_MUTED
+        ).apply { setPadding(0, dp(6), 0, 0) })
+
+        val scheduleButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        scheduleButtons.addView(actionButton("Agendar", accent = true).apply {
+            setOnClickListener { createScheduleFromForm() }
+        })
+        if (!NexaRoutineScheduler.canScheduleExact(this)) {
+            scheduleButtons.addView(actionButton("Permitir horário exato").apply {
+                setOnClickListener { openExactAlarmSettings() }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(10) })
+        }
+        scheduleCard.addView(scheduleButtons)
+        if (!NexaRoutineScheduler.canScheduleExact(this)) {
+            scheduleCard.addView(label(
+                "Sem a permissão de alarmes exatos, a rotina roda numa " +
+                    "janela de até 10 minutos depois do horário.",
+                12f, COLOR_MUTED
+            ).apply { setPadding(0, dp(8), 0, 0) })
+        }
+        root.addView(scheduleCard)
+
+        renderRoutines()
+        renderSchedules()
+        refreshScheduleRoutineSpinner()
+        renderScheduleDayChips()
+        return ScrollView(this).apply { addView(root) }
+    }
+
+    private fun renderScheduleDayChips() {
+        for ((day, chipView) in scheduleDayChips) {
+            val selected = day in scheduleSelectedDays
+            chipView.setTextColor(if (selected) Color.parseColor("#06251F") else COLOR_TEXT)
+            chipView.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(18).toFloat()
+                setColor(if (selected) COLOR_ACCENT else COLOR_SURFACE)
+                setStroke(dp(1), COLOR_SURFACE_ALT)
+            }
+        }
+    }
+
+    private fun refreshScheduleRoutineSpinner() {
+        val spinner = scheduleRoutineSpinner ?: return
+        val names = routines.map { it.name }
+        spinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, names
+        )
+    }
+
+    private fun renderRoutines() {
+        val container = routinesContainer ?: return
+        container.removeAllViews()
+        if (routines.isEmpty()) {
+            container.addView(label(
+                "Nenhuma rotina ainda. Toque em “Nova rotina” ou restaure os modos.",
+                14f, COLOR_MUTED
+            ).apply { setPadding(0, dp(10), 0, 0) })
+            return
+        }
+        for (routine in routines) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(COLOR_SURFACE_ALT, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            }
+            box.addView(label(
+                routine.name + if (routine.builtin) "  •  modo" else "",
+                16f, COLOR_TEXT, bold = true
+            ))
+            routine.steps.forEachIndexed { index, step ->
+                box.addView(label(
+                    "${index + 1}. $step", 13f, COLOR_MUTED
+                ).apply { setPadding(0, dp(2), 0, 0) })
+            }
+            val buttons = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            buttons.addView(actionButton("Executar", accent = true).apply {
+                setOnClickListener { runRoutine(routine) }
+            })
+            buttons.addView(actionButton("Editar").apply {
+                setOnClickListener { startRoutineEditor(routine) }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) })
+            buttons.addView(actionButton("Excluir").apply {
+                setOnClickListener {
+                    routines.removeAll { it.id == routine.id }
+                    // Agendamentos da rotina excluída saem junto.
+                    val orphaned = schedules.filter { it.routineId == routine.id }
+                    orphaned.forEach { NexaRoutineScheduler.cancel(this@MainActivity, it) }
+                    schedules.removeAll { it.routineId == routine.id }
+                    NexaRoutineStore.saveRoutines(this@MainActivity, routines)
+                    NexaRoutineStore.saveSchedules(this@MainActivity, schedules)
+                    renderRoutines()
+                    renderSchedules()
+                    refreshScheduleRoutineSpinner()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) })
+            box.addView(buttons)
+            container.addView(box)
+        }
+        refreshScheduleRoutineSpinner()
+    }
+
+    private fun startRoutineEditor(routine: NexaRoutine?) {
+        editingRoutineId = routine?.id
+        routineNameInput?.setText(routine?.name ?: "")
+        routineStepsInput?.setText(routine?.steps?.joinToString("\n") ?: "")
+        routineNameInput?.requestFocus()
+        respond(
+            if (routine == null) {
+                "Editando uma rotina nova: dê um nome e um passo por linha."
+            } else {
+                "Editando “${routine.name}”. Altere e toque em Salvar rotina."
+            },
+            record = false
+        )
+    }
+
+    private fun saveRoutineFromEditor() {
+        val name = routineNameInput?.text?.toString()?.trim().orEmpty()
+        val steps = routineStepsInput?.text?.toString()
+            ?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+            .orEmpty()
+        if (name.isBlank() || steps.isEmpty()) {
+            respond(
+                "Para salvar, a rotina precisa de nome e pelo menos um passo.",
+                record = false
+            )
+            return
+        }
+        val existing = routines.firstOrNull { it.id == editingRoutineId }
+        if (existing != null) {
+            val index = routines.indexOf(existing)
+            routines[index] = existing.copy(name = name, steps = steps)
+        } else {
+            routines.add(
+                NexaRoutine(NexaRoutineStore.newId("rotina"), name, steps)
+            )
+        }
+        editingRoutineId = null
+        NexaRoutineStore.saveRoutines(this, routines)
+        renderRoutines()
+        refreshScheduleRoutineSpinner()
+        respond(
+            "Rotina “$name” salva com ${steps.size} passo(s). " +
+                "É só falar “$name” para executar.",
+            record = false
+        )
+    }
+
+    /** Escolher passo da biblioteca de comandos e anexar ao editor. */
+    private fun showLibraryStepPicker() {
+        val phrases = mutableListOf<String>()
+        for (category in NexaCommandLibrary.categories) {
+            for (subcategory in category.subcategories) {
+                for (command in subcategory.commands) {
+                    val phrase = command.phrase
+                    if (phrase != null && !command.template &&
+                        command.status != NexaCommandStatus.SOON
+                    ) {
+                        phrases.add(phrase)
+                    }
+                }
+            }
+        }
+        val distinct = phrases.distinct().sorted()
+        AlertDialog.Builder(this)
+            .setTitle("Adicionar passo da biblioteca")
+            .setItems(distinct.toTypedArray()) { _, which ->
+                val current = routineStepsInput?.text?.toString().orEmpty()
+                val updated = if (current.isBlank()) distinct[which]
+                else current.trimEnd() + "\n" + distinct[which]
+                routineStepsInput?.setText(updated)
+                routineStepsInput?.setSelection(updated.length)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun renderSchedules() {
+        val container = schedulesContainer ?: return
+        container.removeAllViews()
+        if (schedules.isEmpty()) {
+            container.addView(label(
+                "Nenhum agendamento ainda.",
+                14f, COLOR_MUTED
+            ).apply { setPadding(0, dp(4), 0, 0) })
+            return
+        }
+        for (schedule in schedules) {
+            val routine = routines.firstOrNull { it.id == schedule.routineId }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg(COLOR_SURFACE_ALT, 14)
+                setPadding(dp(14), dp(10), dp(10), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            }
+            row.addView(
+                label(
+                    "${routine?.name ?: "Rotina excluída"}\n" +
+                        "${schedule.timeLabel()} • ${schedule.daysLabel()}",
+                    14f, COLOR_TEXT
+                ),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(Switch(this).apply {
+                isChecked = schedule.enabled
+                contentDescription = "Agendamento ligado"
+                setOnCheckedChangeListener { _, checked ->
+                    val index = schedules.indexOfFirst { it.id == schedule.id }
+                    if (index >= 0) {
+                        schedules[index] = schedules[index].copy(enabled = checked)
+                        NexaRoutineStore.saveSchedules(this@MainActivity, schedules)
+                        if (checked) {
+                            NexaRoutineScheduler.scheduleOne(
+                                this@MainActivity, schedules[index]
+                            )
+                        } else {
+                            NexaRoutineScheduler.cancel(
+                                this@MainActivity, schedules[index]
+                            )
+                        }
+                    }
+                }
+            })
+            row.addView(actionButton("Excluir").apply {
+                setOnClickListener {
+                    NexaRoutineScheduler.cancel(this@MainActivity, schedule)
+                    schedules.removeAll { it.id == schedule.id }
+                    NexaRoutineStore.saveSchedules(this@MainActivity, schedules)
+                    renderSchedules()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) })
+            container.addView(row)
+        }
+    }
+
+    private fun createScheduleFromForm() {
+        val routine = routines.getOrNull(
+            scheduleRoutineSpinner?.selectedItemPosition ?: -1
+        )
+        val hour = scheduleHourInput?.text?.toString()?.trim()?.toIntOrNull()
+        val minute = scheduleMinuteInput?.text?.toString()?.trim()
+            ?.ifBlank { "0" }?.toIntOrNull() ?: 0
+        if (routine == null || hour == null || hour !in 0..23 || minute !in 0..59) {
+            respond(
+                "Confira a rotina e o horário (hora de 0 a 23, minuto de 0 a 59).",
+                record = false
+            )
+            return
+        }
+        val schedule = NexaSchedule(
+            id = NexaRoutineStore.newId("agenda"),
+            routineId = routine.id,
+            hour = hour,
+            minute = minute,
+            days = scheduleSelectedDays.toSet(),
+            enabled = true
+        )
+        schedules.add(schedule)
+        NexaRoutineStore.saveSchedules(this, schedules)
+        NexaRoutineScheduler.scheduleOne(this, schedule)
+        renderSchedules()
+        respond(
+            "Agendado: “${routine.name}” ${schedule.daysLabel()} " +
+                "às ${schedule.timeLabel()}.",
+            record = false
+        )
+    }
+
+    private fun scheduleRoutineByVoice(command: NexaCommand.ScheduleRoutine) {
+        val routine = NexaRoutineStore.findBySpokenName(routines, command.routineName)
+        if (routine == null) {
+            respond(
+                "Não achei a rotina “${command.routineName}” para agendar. " +
+                    "Crie na aba Rotinas primeiro."
+            )
+            return
+        }
+        val schedule = NexaSchedule(
+            id = NexaRoutineStore.newId("agenda"),
+            routineId = routine.id,
+            hour = command.hour,
+            minute = command.minute,
+            days = command.days.toSet(),
+            enabled = true
+        )
+        schedules.add(schedule)
+        NexaRoutineStore.saveSchedules(this, schedules)
+        NexaRoutineScheduler.scheduleOne(this, schedule)
+        renderSchedules()
+        val exactNote = if (NexaRoutineScheduler.canScheduleExact(this)) ""
+        else " Sem permissão de alarme exato, pode atrasar alguns minutos."
+        respond(
+            "Agendado: “${routine.name}” ${schedule.daysLabel()} " +
+                "às ${schedule.timeLabel()}.$exactNote"
+        )
+    }
+
+    private fun openExactAlarmSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                )
+            }
+        } catch (_: Exception) {
+            respond(
+                "Não consegui abrir a tela de alarmes exatos neste aparelho.",
+                record = false
+            )
+        }
+    }
+
+    // ---- motor de rotinas ------------------------------------------------------
+
+    /**
+     * Executa os passos em sequência com pequenas pausas, mostrando o
+     * progresso e falando só o resumo final. Passo que falhar (resposta de
+     * erro ou frase não entendida) não cancela os seguintes.
+     */
+    private fun runRoutine(routine: NexaRoutine, depth: Int = 0) {
+        if (routineRunning && depth == 0) {
+            respond("Já estou executando uma rotina. Espera ela terminar.", record = false)
+            return
+        }
+        if (routine.steps.isEmpty()) {
+            respond("A rotina “${routine.name}” não tem passos ainda.")
+            return
+        }
+        routineRunning = true
+        routineCollecting = true
+        if (depth == 0) routineStepResults.clear()
+        lastHeard = routine.name
+        showHeardText("Rotina: ${routine.name}")
+        if (::responseView.isInitialized) {
+            responseView.text = "Executando “${routine.name}”…"
+        }
+
+        // Se há passo de TV e ela está pareada mas desconectada, conecta
+        // antes para os passos não caírem na fila de conexão um a um.
+        val needsTv = routine.steps.any {
+            val parsed = CommandParser.parse(it)
+            parsed is NexaCommand.TvPower || parsed is NexaCommand.TvOpenApp ||
+                parsed is NexaCommand.TvVolumeSet || parsed is NexaCommand.TvVolumeUp ||
+                parsed is NexaCommand.TvVolumeDown || parsed is NexaCommand.TvMute ||
+                parsed is NexaCommand.TvChannelUp || parsed is NexaCommand.TvChannelDown ||
+                parsed is NexaCommand.TvHome || parsed is NexaCommand.TvBack ||
+                parsed is NexaCommand.TvPause || parsed is NexaCommand.TvPlay
+        }
+        val startDelay = if (needsTv && isTvPaired() && !tvClient.isConnected) {
+            connectTv()
+            3_500L
+        } else {
+            250L
+        }
+
+        val failures = mutableListOf<String>()
+        var index = 0
+
+        fun finish() {
+            routineCollecting = false
+            routineRunning = false
+            val total = routine.steps.size
+            val okCount = total - failures.size
+            val summary = when {
+                failures.isEmpty() ->
+                    "Pronto: “${routine.name}” executada, $total de $total passos."
+                okCount == 0 ->
+                    "“${routine.name}” não conseguiu executar nenhum passo: " +
+                        failures.joinToString("; ") + "."
+                else ->
+                    "“${routine.name}” executada com ressalvas: $okCount de " +
+                        "$total passos. Falhou: " + failures.joinToString("; ") + "."
+            }
+            respond(summary, heard = routine.name)
+        }
+
+        fun nextStep() {
+            if (index >= routine.steps.size) {
+                // Espera respostas tardias (TV conectando) antes do resumo.
+                mainHandler.postDelayed({ finish() }, 1_200)
+                return
+            }
+            val step = routine.steps[index]
+            val stepNumber = index + 1
+            index++
+            if (::responseView.isInitialized) {
+                responseView.text =
+                    "“${routine.name}” — passo $stepNumber/${routine.steps.size}: $step"
+            }
+            val resultsBefore = routineStepResults.size
+            val parsed = CommandParser.parse(step)
+            val nested = when (parsed) {
+                is NexaCommand.RunRoutine ->
+                    NexaRoutineStore.findBySpokenName(routines, parsed.name)
+                is NexaCommand.Unknown ->
+                    NexaRoutineStore.findBySpokenName(routines, step)
+                else -> null
+            }
+            when {
+                nested != null && nested.id != routine.id && depth < 2 -> {
+                    // Rotina dentro de rotina: expande os passos dela.
+                    val wasCollecting = routineCollecting
+                    routineCollecting = false
+                    routineRunning = false
+                    runRoutine(nested, depth + 1)
+                    // A rotina interna fala o resumo dela; a externa segue
+                    // depois de um respiro proporcional aos passos.
+                    mainHandler.postDelayed({
+                        routineCollecting = wasCollecting
+                        routineRunning = true
+                        nextStep()
+                    }, 1_200L + nested.steps.size * 1_100L)
+                    return
+                }
+                parsed is NexaCommand.Unknown && nested == null -> {
+                    failures.add("“$step” (não entendi)")
+                    mainHandler.postDelayed({ nextStep() }, 350)
+                    return
+                }
+                else -> executeCommand(step)
+            }
+            // Pausa maior após ligar/abrir app na TV (ela demora a acordar).
+            val delay = when (parsed) {
+                is NexaCommand.TvPower -> 2_800L
+                is NexaCommand.TvOpenApp -> 2_000L
+                is NexaCommand.OpenApp -> 1_400L
+                else -> 900L
+            }
+            mainHandler.postDelayed({
+                val newResults = routineStepResults.drop(resultsBefore)
+                val failure = newResults.firstOrNull { isFailureResponse(it) }
+                if (failure != null) failures.add("“$step”")
+                nextStep()
+            }, delay)
+        }
+
+        mainHandler.postDelayed({ nextStep() }, startDelay)
+    }
+
+    private fun isFailureResponse(text: String): Boolean {
+        val normalized = CommandParser.normalize(text)
+        return normalized.startsWith("nao consegui") ||
+            normalized.startsWith("nao achei") ||
+            normalized.startsWith("nao encontrei") ||
+            normalized.startsWith("ainda nao sei") ||
+            normalized.startsWith("voce ainda nao pareou") ||
+            normalized.startsWith("preciso da permissao") ||
+            normalized.startsWith("preciso de permissao") ||
+            normalized.startsWith("qual aplicativo") ||
+            normalized.startsWith("para quem") ||
+            normalized.contains("nao esta disponivel") ||
+            normalized.contains("sem reconhecimento de voz")
     }
 
     // ---- menu lateral: biblioteca de comandos -----------------------------------
@@ -1394,6 +2095,15 @@ open class MainActivity : AppCompatActivity() {
         record: Boolean = true,
         heard: String = lastHeard
     ) {
+        if (routineCollecting && record) {
+            // Passo de rotina: guarda o resultado, mostra progresso e não
+            // fala — só o resumo final é falado.
+            routineStepResults.add(text)
+            runOnUiThread {
+                if (::responseView.isInitialized) responseView.text = text
+            }
+            return
+        }
         runOnUiThread {
             if (::responseView.isInitialized) responseView.text = text
             if (speakText != null) speak(speakText)
@@ -1507,6 +2217,15 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.SetTimer -> setTimer(command.seconds, command.label)
             is NexaCommand.WebSearch -> webSearch(command.query)
             is NexaCommand.YoutubeSearch -> youtubeSearch(command.query)
+            is NexaCommand.RunRoutine -> {
+                val routine = NexaRoutineStore.findBySpokenName(routines, command.name)
+                if (routine != null) runRoutine(routine)
+                else respond(
+                    "Não achei a rotina “${command.name}”. Crie ou confira " +
+                        "na aba Rotinas."
+                )
+            }
+            is NexaCommand.ScheduleRoutine -> scheduleRoutineByVoice(command)
             is NexaCommand.WhatTime -> respond(whatTimeText())
             is NexaCommand.WhatDate -> respond(whatDateText())
             is NexaCommand.WhatDay -> respond(whatDayText())
@@ -1517,6 +2236,12 @@ open class MainActivity : AppCompatActivity() {
                     "A lista completa está na biblioteca de comandos, no menu lateral."
             )
             is NexaCommand.Unknown -> {
+                // Rotina própria pelo nome falado ("cheguei em casa").
+                val routine = NexaRoutineStore.findBySpokenName(routines, raw)
+                if (routine != null) {
+                    runRoutine(routine)
+                    return
+                }
                 registerUnknown(command.original.ifBlank { raw })
                 respond(
                     "Ainda não sei fazer isso. Tente algo como “liga a TV”, " +
@@ -2840,7 +3565,7 @@ open class MainActivity : AppCompatActivity() {
     private fun forgetTv() {
         tvConnectAttempt++
         tvConnecting = false
-        pendingTvCommand = null
+        pendingTvCommands.clear()
         tvClient.disconnect()
         // A identidade (certificado) fica: parear de novo com a mesma TV
         // continua reconhecido por ela. Só esquecemos qual TV era.
@@ -2911,14 +3636,14 @@ open class MainActivity : AppCompatActivity() {
         }
         // Desconectado mas pareado: tenta conectar uma vez e enfileira o
         // comando para executar assim que a sessão abrir (com timeout).
-        pendingTvCommand = command
+        pendingTvCommands.addLast(command)
         pendingTvHeard = lastHeard
         val token = ++pendingTvToken
         respond("Conectando na TV…", record = false)
         connectTv()
         mainHandler.postDelayed({
-            if (token == pendingTvToken && pendingTvCommand != null) {
-                pendingTvCommand = null
+            if (token == pendingTvToken && pendingTvCommands.isNotEmpty()) {
+                pendingTvCommands.clear()
                 respond(
                     "Não consegui conectar na TV a tempo. Confira se ela está " +
                         "ligada e na mesma rede Wi-Fi e tente de novo.",
@@ -2929,15 +3654,21 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun runPendingTvCommand() {
-        val command = pendingTvCommand ?: return
-        pendingTvCommand = null
+        if (pendingTvCommands.isEmpty()) return
+        val queued = pendingTvCommands.toList()
+        pendingTvCommands.clear()
         pendingTvToken++
-        respond(performTvCommand(command), heard = pendingTvHeard)
+        // Em sequência com respiro: a TV perde teclas rápidas demais.
+        queued.forEachIndexed { index, command ->
+            mainHandler.postDelayed({
+                respond(performTvCommand(command), heard = pendingTvHeard)
+            }, index * 700L)
+        }
     }
 
     private fun failPendingTvCommand(message: String) {
-        if (pendingTvCommand == null) return
-        pendingTvCommand = null
+        if (pendingTvCommands.isEmpty()) return
+        pendingTvCommands.clear()
         pendingTvToken++
         respond(message, heard = pendingTvHeard)
     }

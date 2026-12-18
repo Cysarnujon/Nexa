@@ -161,8 +161,10 @@ Legenda:
 
 | Comando | Estado | Como o Nexa faz |
 | --- | --- | --- |
-| Rotinas e sequências | ⏳ | Fase seguinte (ex.: "modo cinema" = TV + Netflix + volume) |
-| Gatilhos (Wi-Fi, Bluetooth, horário, abrir app) | ⏳ | Fase seguinte (WorkManager/AlarmManager + permissões) |
+| Rotinas e sequências | ✅ | Aba Rotinas: "modo cinema" (TV + Netflix + volume 20 + brilho 20 + não perturbe), "modo trabalho", "modo dormir", "desligar equipamentos"; passos em sequência, falha não cancela os outros |
+| Criar/editar rotina própria | ✅ | Editor na aba Rotinas (passos digitados ou da biblioteca); falar o nome executa |
+| Executar em horário programado | ✅ | AlarmManager na aba Rotinas ou por voz ("todo dia às 23h modo dormir"); sobrevive a reinício (BOOT_COMPLETED); horário exato pede permissão no Android 12+, senão janela de até 10 min |
+| Gatilhos (Wi-Fi, Bluetooth, abrir app) | ⏳ | Fase seguinte |
 | Atalhos e regras condicionais | ⏳ | Fase seguinte; frases não entendidas já ficam guardadas para virar regra |
 
 ## 13. Avançados
@@ -173,7 +175,7 @@ Legenda:
 | Serviços em segundo plano | ✅ parcial | Segurar volume acorda o Nexa com a tela ligada (acessibilidade); palavra de ativação é fase seguinte |
 | Accessibility Service | ✅ | Segurar volume, voltar/home/recentes, painel, captura, bloquear, dividir tela. Não lê o conteúdo da tela |
 | Notification Listener | ✅ | Ler/limpar/abrir notificações, sem gravar nada |
-| WorkManager / AlarmManager | ⏳ automações futuras; alarme/timer usam o relógio do sistema |
+| WorkManager / AlarmManager | ✅ AlarmManager nas rotinas agendadas; alarme/timer usam o relógio do sistema |
 | Informações do sistema | ✅ "informações do aparelho" |
 | ADB / root | ⛔ fora do desenho do Nexa (uso pessoal sem root) |
 

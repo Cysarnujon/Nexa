@@ -78,6 +78,17 @@ sealed class NexaCommand {
     object CurrentLocation : NexaCommand()
     object DeviceInfo : NexaCommand()
     object SensorsInfo : NexaCommand()
+    // Automação/rotinas: nome normalizado da rotina ("modo cinema") e
+    // agendamento por voz. Rotinas próprias (criadas na aba Rotinas) são
+    // casadas dinamicamente pelo executor antes do Unknown.
+    data class RunRoutine(val name: String) : NexaCommand()
+    data class ScheduleRoutine(
+        val routineName: String,
+        val hour: Int,
+        val minute: Int,
+        /** Calendar.SUNDAY..SATURDAY; vazio = todo dia. */
+        val days: List<Int>
+    ) : NexaCommand()
     object WhatTime : NexaCommand()
     object WhatDate : NexaCommand()
     object WhatDay : NexaCommand()
@@ -107,6 +118,7 @@ object CommandParser {
         if (text.isEmpty()) return NexaCommand.Unknown(raw)
 
         parseInfo(text)?.let { return it }
+        parseRoutine(text)?.let { return it }
         parsePhone(text, raw)?.let { return it }
         parseSearch(text, raw)?.let { return it }
         parseTvApp(text, raw)?.let { return it }
@@ -188,6 +200,163 @@ object CommandParser {
         var i = 0
         while (i < tokens.size && tokens[i] in words) i++
         return tokens.drop(i)
+    }
+
+    // ---------------------------------------------------------- rotinas
+
+    /** Modos embutidos reconhecidos direto no parser. */
+    private val BUILTIN_ROUTINES = mapOf(
+        "modo cinema" to "modo cinema",
+        "cinema" to "modo cinema",
+        "modo trabalho" to "modo trabalho",
+        "modo dormir" to "modo dormir",
+        "hora de dormir" to "modo dormir",
+        "desligar equipamentos" to "desligar equipamentos",
+        "desliga os equipamentos" to "desligar equipamentos",
+        "desligar os equipamentos" to "desligar equipamentos",
+        "desliga tudo" to "desligar equipamentos"
+    )
+
+    private fun parseRoutine(text: String): NexaCommand? {
+        // Agendamento por voz antes de tudo: "todo dia às 23h modo dormir",
+        // "agenda o modo cinema para as 20h", "de segunda a sexta às 7h
+        // modo trabalho".
+        parseScheduleRoutine(text)?.let { return it }
+
+        val verbs = listOf(
+            "ativa o ", "ativar o ", "ativa a ", "ativar a ", "ativa ", "ativar ",
+            "executa a rotina ", "executar a rotina ", "executa o ", "executar o ",
+            "executa a ", "executar a ", "executa ", "executar ",
+            "roda a rotina ", "rodar a rotina ", "roda o ", "roda a ", "roda ",
+            "inicia o ", "iniciar o ", "inicia a ", "iniciar a ",
+            "liga o ", "ligar o ", "coloca no ", "colocar no ", "entra no ",
+            "rotina "
+        )
+        var name = text
+        for (verb in verbs) {
+            if (name.startsWith(verb)) {
+                name = name.removePrefix(verb).trim()
+                break
+            }
+        }
+        BUILTIN_ROUTINES[name]?.let { return NexaCommand.RunRoutine(it) }
+        // "executa a rotina <nome próprio>": o executor casa com as salvas.
+        if (text.startsWith("executa a rotina ") || text.startsWith("executar a rotina ") ||
+            text.startsWith("roda a rotina ") || text.startsWith("rodar a rotina ") ||
+            text.startsWith("rotina ")
+        ) {
+            if (name.isNotBlank()) return NexaCommand.RunRoutine(name)
+        }
+        return null
+    }
+
+    private fun parseScheduleRoutine(text: String): NexaCommand? {
+        val tokens = text.split(' ')
+        val scheduleWords = listOf(
+            "todo dia", "todos os dias", "toda noite", "toda manha",
+            "fim de semana", "finais de semana", "dias uteis", "dia util",
+            "agenda", "agendar", "agende", "programa", "programar", "programe"
+        )
+        val hasWeekday = tokens.any {
+            it in setOf(
+                "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo",
+                "seg", "ter", "qua", "qui", "sex", "sab", "dom"
+            )
+        }
+        if (scheduleWords.none { text.contains(it) } && !hasWeekday) return null
+
+        // Nome da rotina: modo embutido citado na frase ou após "rotina".
+        var routineName: String? = null
+        for ((phrase, canonical) in BUILTIN_ROUTINES) {
+            if (phrase.length > 6 && text.contains(phrase)) {
+                routineName = canonical
+                break
+            }
+        }
+        if (routineName == null) {
+            val idx = tokens.indexOf("rotina")
+            if (idx >= 0 && idx + 1 < tokens.size) {
+                val rest = tokens.drop(idx + 1)
+                    .takeWhile { it !in setOf("todo", "todos", "as", "pras", "para", "pra") }
+                if (rest.isNotEmpty()) routineName = rest.joinToString(" ")
+            }
+        }
+        if (routineName == null) return null
+
+        // Horário: "23h", "23:30" (vira "23 30"), "as 23", "as 7 e meia",
+        // "7 da noite".
+        val time = findClockTime(tokens) ?: return null
+
+        // Dias da semana.
+        val dayWords = mapOf(
+            "domingo" to 1, "dom" to 1, "segunda" to 2, "seg" to 2,
+            "terca" to 3, "ter" to 3, "quarta" to 4, "qua" to 4,
+            "quinta" to 5, "qui" to 5, "sexta" to 6, "sex" to 6,
+            "sabado" to 7, "sab" to 7
+        )
+        var days = tokens.mapNotNull { dayWords[it] }.distinct()
+        // "de segunda a sexta" = dias úteis.
+        if (2 in days && 6 in days && text.contains("segunda a sexta")) {
+            days = listOf(2, 3, 4, 5, 6)
+        }
+        if (text.contains("dias uteis") || text.contains("dia util")) {
+            days = listOf(2, 3, 4, 5, 6)
+        }
+        if (text.contains("fim de semana") || text.contains("finais de semana")) {
+            days = listOf(1, 7)
+        }
+        return NexaCommand.ScheduleRoutine(routineName, time.first, time.second, days)
+    }
+
+    /** Acha horário de relógio nos tokens; devolve hora to minuto. */
+    private fun findClockTime(tokens: List<String>): Pair<Int, Int>? {
+        for (i in tokens.indices) {
+            Regex("""(\d{1,2})h(\d{1,2})?""").matchEntire(tokens[i])?.let { m ->
+                val hour = m.groupValues[1].toInt()
+                val minute = m.groupValues[2].toIntOrNull() ?: 0
+                if (hour in 0..23 && minute in 0..59) return hour to minute
+            }
+            val prev = tokens.getOrNull(i - 1)
+            if (prev !in setOf("as", "pras", "para", "pra", "a")) continue
+            if (tokens[i] == "meio" && tokens.getOrNull(i + 1) == "dia") return 12 to 0
+            if (tokens[i] == "meia" && tokens.getOrNull(i + 1) == "noite") return 0 to 0
+            val (hourIn, used) = parseNumberAt(tokens, i) ?: continue
+            var end = i + used
+            var minute = 0
+            when {
+                tokens.getOrNull(end) in setOf("hora", "horas") -> {
+                    end++
+                    if (tokens.getOrNull(end) == "e") {
+                        parseMinutePart(tokens, end + 1)?.let {
+                            minute = it.first; end = it.second
+                        }
+                    }
+                }
+                tokens.getOrNull(end) == "e" && isMinutePartStart(tokens, end + 1) -> {
+                    parseMinutePart(tokens, end + 1)?.let {
+                        minute = it.first; end = it.second
+                    }
+                }
+                tokens[i].toIntOrNull() != null &&
+                    tokens.getOrNull(end)?.toIntOrNull() != null -> {
+                    minute = tokens[end].toInt(); end++
+                }
+            }
+            if (hourIn !in 0..23 || minute !in 0..59) continue
+            var hour = hourIn
+            val period = if (tokens.getOrNull(end) in setOf("da", "de") &&
+                tokens.getOrNull(end + 1) in setOf("manha", "madrugada", "tarde", "noite")
+            ) tokens[end + 1] else null
+            when (period) {
+                "tarde", "noite" -> {
+                    if (hour in 1..11) hour += 12
+                    else if (hour == 12 && period == "noite") hour = 0
+                }
+                "madrugada" -> if (hour == 12) hour = 0
+            }
+            return hour to minute
+        }
+        return null
     }
 
     // ------------------------------------------------------- hora/data/ajuda
