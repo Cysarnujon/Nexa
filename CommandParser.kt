@@ -8,8 +8,9 @@ package com.nexus.nexa
  *   Só viram TV com alvo explícito ("liga a tv", "liga pra tv").
  * - "pausa"/"continua"/"dá play"/"retoma" sozinhos são comandos de TV
  *   (é o único alvo de mídia da v1).
- * - "volta"/"home"/"tela inicial" sozinhos NÃO são TV: precisam de "na tv"/
- *   "da tv" ("volta na tv", "home da tv"), senão Unknown.
+ * - "volta"/"home"/"tela inicial" sozinhos são do CELULAR (ação global de
+ *   acessibilidade, fase seguinte); com "na tv"/"da tv" são TV
+ *   ("volta na tv", "home da tv"). "pausa" sozinho continua TV.
  * - "abre o youtube" (sem "na tv") abre no celular ([NexaCommand.OpenApp]);
  *   "abre o youtube na tv" é [NexaCommand.TvOpenApp]. App desconhecido
  *   "na tv" (ex.: "abre o spotify na tv") -> Unknown, porque a API de TV só
@@ -62,7 +63,13 @@ sealed class NexaCommand {
     data class SendSms(val name: String, val message: String?) : NexaCommand()
     data class SearchContact(val name: String) : NexaCommand()
     data class MediaControl(val action: String) : NexaCommand() // play|pause|next|previous|ff|rw
-    data class NotificationPanel(val quickSettings: Boolean) : NexaCommand()
+    // Acessibilidade (fase seguinte): ação global no celular.
+    // back|home|recents|notifications|quick_settings|screenshot|lock|split_screen
+    data class GlobalAction(val action: String) : NexaCommand()
+    // Ouvinte de notificações (fase seguinte).
+    object ReadNotifications : NexaCommand()
+    object ClearNotifications : NexaCommand()
+    object OpenLatestNotification : NexaCommand()
     data class DarkMode(val enabled: Boolean?) : NexaCommand()
     object OpenFiles : NexaCommand()
     object StorageInfo : NexaCommand()
@@ -352,10 +359,50 @@ object CommandParser {
             return NexaCommand.RingerMode("dnd_off")
         if (phrase("nao perturbe", "modo nao perturbe")) return NexaCommand.RingerMode("dnd")
 
+        // Acessibilidade / notificações (fase seguinte). Frases com "tv"
+        // já retornaram no início de parsePhone, então "volta na tv" e
+        // "tela inicial da tv" continuam TV; sem "tv", é o celular.
+        // Ler/limpar/abrir notificação antes do painel e das telas de
+        // configurações ("notificacoes" casaria com a tela do sistema).
+        if (phrase("le as notificacoes", "ler as notificacoes", "leia as notificacoes",
+                "ler notificacoes", "quais notificacoes", "quais sao as notificacoes",
+                "tem notificacao", "tem alguma notificacao", "notificacoes recentes",
+                "consulta as notificacoes", "consultar notificacoes"))
+            return NexaCommand.ReadNotifications
+        if (phrase("limpa as notificacoes", "limpar as notificacoes", "limpar notificacoes",
+                "descarta as notificacoes", "descartar notificacoes",
+                "apaga as notificacoes", "apagar notificacoes"))
+            return NexaCommand.ClearNotifications
+        if (phrase("abre a ultima notificacao", "abrir a ultima notificacao",
+                "abre a notificacao mais recente", "abre a notificacao", "abrir a notificacao"))
+            return NexaCommand.OpenLatestNotification
         if (phrase("configuracoes rapidas", "painel rapido", "ajustes rapidos"))
-            return NexaCommand.NotificationPanel(true)
-        if (phrase("painel de notificacoes", "abre as notificacoes", "mostra as notificacoes", "mostrar notificacoes"))
-            return NexaCommand.NotificationPanel(false)
+            return NexaCommand.GlobalAction("quick_settings")
+        if (phrase("painel de notificacoes", "abre as notificacoes", "mostra as notificacoes",
+                "mostrar notificacoes", "barra de notificacoes"))
+            return NexaCommand.GlobalAction("notifications")
+        if (phrase("captura a tela", "capturar a tela", "captura de tela", "tira print",
+                "tirar print", "tira um print", "print da tela", "screenshot"))
+            return NexaCommand.GlobalAction("screenshot")
+        if (phrase("bloqueia a tela", "bloquear a tela", "trava a tela", "travar a tela",
+                "bloqueia o celular", "bloquear o celular"))
+            return NexaCommand.GlobalAction("lock")
+        if (phrase("divide a tela", "dividir a tela", "tela dividida", "dividir tela"))
+            return NexaCommand.GlobalAction("split_screen")
+        if (phrase("aplicativos recentes", "apps recentes", "abre os recentes",
+                "mostra os recentes", "alternar aplicativo", "alterna o aplicativo",
+                "troca de aplicativo") || text == "recentes")
+            return NexaCommand.GlobalAction("recents")
+        // Home/voltar do celular: frases exatas para não roubar
+        // "volta o canal" (TV), "volta a música" (mídia) etc.
+        // "tela inicial" por contenção é seguro aqui: frase com "tv" já
+        // retornou no início de parsePhone ("tela inicial da tv" é TV).
+        if (phrase("tela inicial", "pagina inicial", "botao home") ||
+            text in setOf("home", "vai pra home", "vai para a home", "abre a home"))
+            return NexaCommand.GlobalAction("home")
+        if (text in setOf("volta", "voltar", "aperte voltar", "aperta voltar",
+                "botao voltar", "volta pra tela anterior", "volta para a tela anterior"))
+            return NexaCommand.GlobalAction("back")
 
         // Telas de configurações / conectividade (abrir a tela; alternar direto é bloqueado).
         val settingsScreens = listOf(
@@ -410,11 +457,7 @@ object CommandParser {
         if (phrase("avanca o audio", "avancar audio", "avanca a musica")) return NexaCommand.MediaControl("ff")
         if (phrase("retrocede o audio", "retroceder audio", "volta o audio")) return NexaCommand.MediaControl("rw")
 
-        // Painéis / tema.
-        if (phrase("configuracoes rapidas", "painel rapido", "ajustes rapidos"))
-            return NexaCommand.NotificationPanel(true)
-        if (phrase("painel de notificacoes", "abre as notificacoes", "mostra as notificacoes", "mostrar notificacoes"))
-            return NexaCommand.NotificationPanel(false)
+        // Tema.
         if (phrase("modo escuro", "tema escuro", "modo noturno")) return NexaCommand.DarkMode(true)
         if (phrase("modo claro", "tema claro")) return NexaCommand.DarkMode(false)
 

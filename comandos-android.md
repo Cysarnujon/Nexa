@@ -15,7 +15,15 @@ Legenda:
 
 > Regra de desambiguação: "aumenta o volume" e "pausa" sozinhos continuam
 > sendo da **TV** (compatibilidade com a v1). Para o celular, diga
-> "volume do celular/da mídia/do toque" e "pausa a música".
+> "volume do celular/da mídia/do toque" e "pausa a música". "Volta" e
+> "tela inicial" sozinhos são do **celular**; "volta na TV" e "tela
+> inicial da TV" são da TV.
+>
+> **Segurar volume**: com a acessibilidade ligada, segurar volume + ou −
+> por ~600 ms, com a **tela ligada** e em qualquer aplicativo, acorda o
+> Nexa já ouvindo. Toque curto continua ajustando o volume normalmente.
+> Com a tela apagada o Android não entrega a tecla a aplicativo comum,
+> então segurar volume não acorda o Nexa de tela apagada.
 
 ## 1. Controle do celular
 
@@ -31,8 +39,8 @@ Legenda:
 | Aumentar/diminuir brilho | ✅ 🔐 | Precisa conceder "alterar configurações do sistema" uma vez; o Nexa abre essa tela se faltar |
 | Ativar economia de bateria | ✅ tela | Abre a tela de economia de bateria |
 | Ver nível da bateria | ✅ | "quanto tem de bateria" (fala nível, carregamento e temperatura) |
-| Bloquear tela | 🔐 | Precisa de acessibilidade (fase seguinte) |
-| Captura de tela | 🔐 | Precisa de acessibilidade (fase seguinte) |
+| Bloquear tela | ✅ 🔐 | "bloqueia a tela" (acessibilidade ligada; Android 9+) |
+| Captura de tela | ✅ 🔐 | "captura a tela" / "tira print" (acessibilidade ligada; Android 9+) |
 | Gravar tela | 🔐 | Exige consentimento do sistema a cada gravação; fase seguinte |
 | Reiniciar / desligar celular | ⛔ | Só sistema/root |
 
@@ -41,8 +49,8 @@ Legenda:
 | Comando | Estado | Como o Nexa faz |
 | --- | --- | --- |
 | Abrir aplicativo | ✅ | Pelo nome falado |
-| Fechar aplicativo | 🔐 | Acessibilidade (fase seguinte) |
-| Alternar aplicativo / recentes | 🔐 | Acessibilidade (fase seguinte) |
+| Fechar aplicativo | 🔐 | Não nesta fase ("volta"/"tela inicial"/recentes já funcionam) |
+| Alternar aplicativo / recentes | ✅ 🔐 | "aplicativos recentes" (acessibilidade ligada) |
 | Abrir configurações | ✅ | "abre as configurações" e telas específicas |
 | Abrir câmera / galeria / contatos / telefone / mensagens | ✅ | Atalhos do sistema |
 | Abrir navegador / Play Store | ✅ | "abre o navegador", "abre a Play Store" |
@@ -86,12 +94,12 @@ Legenda:
 
 | Comando | Estado | Como o Nexa faz |
 | --- | --- | --- |
-| Voltar / tela inicial (celular) | 🔐 | Acessibilidade (fase seguinte). Na TV já funciona |
-| Painel de notificações / configurações rápidas | 🔐 | API interna; o Nexa tenta e avisa se o aparelho recusar. Confiável só com acessibilidade |
+| Voltar / tela inicial (celular) | ✅ 🔐 | "volta" / "tela inicial" (acessibilidade ligada). "Volta na TV" continua TV |
+| Painel de notificações / configurações rápidas | ✅ 🔐 | "abre as notificações" / "configurações rápidas" (acessibilidade ligada) |
 | Girar tela / bloquear rotação | 🔐 | Permissão especial de configurações; fase seguinte |
 | Modo escuro / claro | ✅ tela | Abre as configurações de tela (tema do sistema não é alternável por app comum) |
 | Tamanho da fonte/tela | ✅ tela | Nas configurações de tela |
-| Dividir tela | 🔐 | Acessibilidade (fase seguinte) |
+| Dividir tela | ✅ 🔐 | "divide a tela" (acessibilidade ligada; se o aparelho/app aceitar) |
 | Não perturbe | ✅ 🔐 | Precisa conceder acesso ao não perturbe uma vez; o Nexa abre essa tela se faltar |
 
 ## 7. Arquivos e armazenamento
@@ -107,10 +115,10 @@ Legenda:
 
 | Comando | Estado | Como o Nexa faz |
 | --- | --- | --- |
-| Mostrar notificações | 🔐 | Painel é API interna/acessibilidade |
-| Ler / limpar / descartar / abrir notificação | 🔐 | Ouvinte de notificações (fase seguinte) |
+| Mostrar notificações | ✅ 🔐 | "abre as notificações" (acessibilidade ligada) |
+| Ler / limpar / descartar / abrir notificação | ✅ 🔐 | "lê as notificações", "limpa as notificações", "abre a última notificação" (acesso a notificações ligado; lidas só em voz, nada gravado) |
 | Silenciar notificações | ✅ parcial | Não perturbe (com acesso concedido) |
-| Consultar recentes | 🔐 | Ouvinte de notificações (fase seguinte) |
+| Consultar recentes | ✅ 🔐 | "lê as notificações" lê as 5 mais recentes |
 
 ## 9. Localização e mapas
 
@@ -156,9 +164,9 @@ Legenda:
 | Recurso | Estado |
 | --- | --- |
 | Abrir telas de configurações por Intent | ✅ usado em vários comandos |
-| Serviços em segundo plano | ⏳ fase seguinte (palavra de ativação/segurar volume) |
-| Accessibility Service | 🔐 fase seguinte (fechar/alternar app, voltar/home, ler tela, atender chamada…) |
-| Notification Listener | 🔐 fase seguinte (ler/limpar notificações) |
+| Serviços em segundo plano | ✅ parcial | Segurar volume acorda o Nexa com a tela ligada (acessibilidade); palavra de ativação é fase seguinte |
+| Accessibility Service | ✅ | Segurar volume, voltar/home/recentes, painel, captura, bloquear, dividir tela. Não lê o conteúdo da tela |
+| Notification Listener | ✅ | Ler/limpar/abrir notificações, sem gravar nada |
 | WorkManager / AlarmManager | ⏳ automações futuras; alarme/timer usam o relógio do sistema |
 | Informações do sistema | ✅ "informações do aparelho" |
 | ADB / root | ⛔ fora do desenho do Nexa (uso pessoal sem root) |

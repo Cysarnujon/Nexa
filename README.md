@@ -6,7 +6,7 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v2 — comandos Android)
+## Estado (v3 — acessibilidade e notificações)
 
 - ✅ Tela única com botão grande de microfone (reconhecimento de voz
   pt-BR do Android), campo para digitar comando, histórico dos últimos
@@ -24,11 +24,24 @@ Responde na tela e em voz (TTS em pt-BR).
   instalados, desinstalar pelo nome, SMS preenchido, pesquisar contato,
   mídia do celular, arquivos, armazenamento, mapas/rota, localização,
   informações do aparelho e sensores.
+- ✅ **Acessibilidade opcional** (ligada uma vez na tela do Android):
+  segurar volume + ou − por ~600 ms, com a tela ligada e em qualquer
+  aplicativo, acorda o Nexa já ouvindo (toque curto continua ajustando
+  o volume). Comandos novos: "volta", "tela inicial", "aplicativos
+  recentes", "abre as notificações", "configurações rápidas", "captura
+  a tela", "bloqueia a tela", "divide a tela". O Nexa **não lê o
+  conteúdo da tela**.
+- ✅ **Acesso a notificações opcional** (ligado uma vez na tela do
+  Android): "lê as notificações" (5 mais recentes, em voz), "limpa as
+  notificações", "abre a última notificação". Nada é gravado em disco.
 - 📋 Catálogo completo da lista de comandos Android, com o que funciona,
   o que precisa de permissão especial/acessibilidade e o que o Android
   não permite: [`comandos-android.md`](comandos-android.md).
 - ⏳ Sem palavra de ativação ("ei, Nexa") por enquanto — é toque para
-  falar. Sem IA: o que ele não entende cai na lista de não entendidas.
+  falar, widget/tile ou segurar volume (tela ligada). Com a tela
+  apagada o Android não entrega a tecla de volume a aplicativo comum,
+  então segurar volume não acorda o Nexa de tela apagada. Sem IA: o que
+  ele não entende cai na lista de não entendidas.
 
 Arquivos na raiz do repositório:
 
@@ -38,6 +51,8 @@ Arquivos na raiz do repositório:
 | `CommandParser.kt` | Interpreta a frase em pt-BR e vira um comando |
 | `TvProtocol.kt` / `TvClient.kt` | Protocolo e cliente da TV (reaproveitados do Teclado Barra Pro) |
 | `NexaWidget.kt` | Widget + tile de Configurações rápidas |
+| `NexaAccessibilityService.kt` | Acessibilidade opcional: segurar volume + ações globais |
+| `NexaNotificationService.kt` | Ouvinte de notificações opcional: ler/limpar/abrir |
 | `tests/CommandParserTest.kt` | Testes unitários do parser |
 | `comandos-android.md` | Catálogo de comandos Android (✅/🔐/⛔) |
 | `.github/workflows/gerar-apk.yml` | Monta o projeto Gradle, roda os testes e gera o APK |
@@ -103,7 +118,37 @@ normais funcionam:
 - "que horas são" / "que dia é hoje" / "ajuda"
 
 > "Aumenta o volume" e "pausa" sozinhos continuam sendo da TV. Para o
-> celular, diga "volume do celular" e "pausa a música".
+> celular, diga "volume do celular" e "pausa a música". "Volta" e
+> "tela inicial" sozinhos são do celular; na TV, diga "volta na TV".
+
+**Com acessibilidade / notificações ligadas** (veja abaixo):
+
+- Segurar volume + ou − (~600 ms, tela ligada) — acorda o Nexa ouvindo
+- "volta", "tela inicial", "aplicativos recentes"
+- "abre as notificações", "configurações rápidas"
+- "captura a tela" / "tira print", "bloqueia a tela", "divide a tela"
+- "lê as notificações", "limpa as notificações",
+  "abre a última notificação"
+
+## Como ligar acessibilidade e notificações
+
+Na tela do Nexa, seção **Acessibilidade e notificações**, dá para ver o
+estado de cada serviço e abrir as telas certas do Android:
+
+1. **Ligar acessibilidade** → na lista de serviços instalados, toque em
+   **Nexa** e ligue (o Android pede uma confirmação). Libera segurar
+   volume para acordar o Nexa e os comandos de voltar/home/recentes/
+   painel/captura/bloquear/dividir tela. O Nexa não lê o conteúdo da
+   tela (`canRetrieveWindowContent=false`).
+2. **Acesso a notificações** → ligue o **Nexa** na lista. Libera ler,
+   limpar e abrir notificações por voz. O conteúdo é falado na hora e
+   **nada fica gravado** no aparelho.
+
+Limitações honestas: segurar volume só funciona com a **tela ligada**
+(com a tela apagada o Android não entrega a tecla a aplicativo comum);
+captura e bloqueio de tela exigem Android 9+; dividir tela depende de o
+aparelho/aplicativo aceitar. Se um comando precisar de um serviço
+desligado, o Nexa fala o motivo e abre a tela para ligar.
 
 O que ele não entender entra na lista **Frases não entendidas** da tela
 — é o material para ensinar comandos novos nas próximas versões.
@@ -133,6 +178,8 @@ Nexa avisa e sugere aumentar/diminuir.
 | Microfone (`RECORD_AUDIO`) | Ouvir os comandos de voz (pedida ao tocar em Falar) |
 | Contatos (`READ_CONTACTS`) | Achar o número no "liga para \<nome\>" (pedida só nesse comando) |
 | Internet / estado da rede e do Wi-Fi / multicast | Descobrir, parear e controlar a TV na rede local |
+| Acessibilidade (opcional, ligada na tela do sistema) | Segurar volume acorda o Nexa; voltar/home/recentes/painel/captura/bloquear/dividir tela. Não lê a tela |
+| Acesso a notificações (opcional, ligado na tela do sistema) | Ler/limpar/abrir notificações por voz, sem gravar nada |
 
 Nada sai do aparelho além do reconhecimento de voz do próprio Android
 (que pode usar a nuvem do Google, conforme o aparelho) e das buscas que
@@ -140,10 +187,10 @@ você pedir. Sem conta, sem servidor do Nexa, sem telemetria.
 
 ## Fases futuras
 
-- **Segurar volume / controle contínuo** e mais teclas da TV
-  (direcional, OK, menu) por voz.
-- **Serviço de Acessibilidade opcional**: tocar em botões de outros
-  apps, ler a tela e executar fluxos ("manda mensagem para…").
+- Mais teclas da TV (direcional, OK, menu) por voz.
+- **Acessibilidade avançada**: tocar em botões de outros apps, ler a
+  tela e executar fluxos ("manda mensagem para…"), fechar aplicativo,
+  atender/recusar chamada.
 - **IA como reserva**: quando a regra não entender, perguntar a um
   modelo (com chave do próprio usuário) e transformar a resposta em
   ação — mantendo as regras como caminho principal, rápido e offline.

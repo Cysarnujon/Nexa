@@ -125,6 +125,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pairingCodeRow: LinearLayout
     private lateinit var pairingCodeInput: EditText
     private lateinit var forgetTvButton: Button
+    private lateinit var accessibilityStatusView: TextView
+    private lateinit var notificationStatusView: TextView
     private lateinit var historyContainer: LinearLayout
     private lateinit var unknownContainer: LinearLayout
 
@@ -205,6 +207,7 @@ class MainActivity : AppCompatActivity() {
         renderHistory()
         renderUnknown()
         renderTvStatus()
+        renderServiceStatus()
         // Conectar é ação única ao abrir (se já pareada) — render nunca conecta.
         if (isTvPaired()) connectTv()
         handleListenExtra(intent)
@@ -214,6 +217,13 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleListenExtra(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Estado dos serviços relido ao voltar das telas do sistema
+        // (acessibilidade / acesso a notificações).
+        if (::accessibilityStatusView.isInitialized) renderServiceStatus()
     }
 
     override fun onDestroy() {
@@ -424,6 +434,37 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(10) })
 
+        // ---- Acessibilidade e notificações ---------------------------------
+        root.addView(sectionTitle("Acessibilidade e notificações"))
+        root.addView(label(
+            "Opcionais, ligados uma vez nas telas do Android. Acessibilidade " +
+                "libera segurar o botão de volume para acordar o Nexa (tela " +
+                "ligada) e comandos como “volta”, “tela inicial”, “captura a " +
+                "tela” e “bloqueia a tela”. Acesso a notificações libera " +
+                "“lê as notificações” e “limpa as notificações” — lidas só " +
+                "em voz, nada fica gravado.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, 0, 0, dp(10)) })
+        accessibilityStatusView = label("", 15f, COLOR_TEXT)
+        root.addView(accessibilityStatusView)
+        notificationStatusView = label("", 15f, COLOR_TEXT).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        root.addView(notificationStatusView)
+        val serviceButtonsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        serviceButtonsRow.addView(actionButton("Ligar acessibilidade").apply {
+            setOnClickListener { openAccessibilitySettings() }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        serviceButtonsRow.addView(actionButton("Acesso a notificações").apply {
+            setOnClickListener { openNotificationAccessSettings() }
+        }, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = dp(10) })
+        root.addView(serviceButtonsRow)
+
         // ---- Histórico ------------------------------------------------------
         root.addView(sectionTitle("Histórico"))
         historyContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -451,7 +492,8 @@ class MainActivity : AppCompatActivity() {
             "Exemplos: “liga a TV”, “aumenta o volume”, “abre a Netflix na TV”, " +
                 "“abre o WhatsApp”, “liga para Maria”, “alarme para as 7 e meia”, " +
                 "“timer de 10 minutos”, “liga a lanterna”, “quanto tem de bateria”, " +
-                "“pesquisa receita de bolo”, “que horas são”, “ajuda”.",
+                "“pesquisa receita de bolo”, “que horas são”, “volta”, " +
+                "“lê as notificações”, “ajuda”.",
             13f, COLOR_MUTED
         ).apply { setPadding(0, dp(24), 0, 0) })
 
@@ -756,7 +798,10 @@ class MainActivity : AppCompatActivity() {
             is NexaCommand.SendSms -> requestContact(command.name, "sms", command.message)
             is NexaCommand.SearchContact -> requestContact(command.name, "search", null)
             is NexaCommand.MediaControl -> mediaControl(command.action)
-            is NexaCommand.NotificationPanel -> openNotificationPanel(command.quickSettings)
+            is NexaCommand.GlobalAction -> globalAction(command.action)
+            is NexaCommand.ReadNotifications -> readNotifications()
+            is NexaCommand.ClearNotifications -> clearNotifications()
+            is NexaCommand.OpenLatestNotification -> openLatestNotification()
             is NexaCommand.DarkMode -> darkMode(command.enabled)
             is NexaCommand.OpenFiles -> openFiles()
             is NexaCommand.StorageInfo -> respond(storageText())
@@ -850,6 +895,8 @@ class MainActivity : AppCompatActivity() {
         • Tempo: “alarme para as 7 e meia”, “timer de 10 minutos”, “que horas são”, “que dia é hoje”.
         • Busca e mapas: “pesquisa receita de bolo”, “procura no YouTube música ao vivo”, “rota para o centro”, “onde estou”.
         • Sistema: “quanto espaço livre”, “informações do aparelho”, “quais sensores”, “abre as permissões”.
+        • Com acessibilidade ligada: segurar volume acorda o Nexa; “volta”, “tela inicial”, “aplicativos recentes”, “abre as notificações”, “configurações rápidas”, “captura a tela”, “bloqueia a tela”, “divide a tela”.
+        • Com acesso a notificações ligado: “lê as notificações”, “limpa as notificações”, “abre a última notificação”.
     """.trimIndent()
 
     // ---- abrir app pelo nome ------------------------------------------------
@@ -1435,21 +1482,216 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openNotificationPanel(quickSettings: Boolean) {
-        // Sem acessibilidade, abrir o painel é API interna; tentamos e,
-        // se o aparelho recusar, dizemos a verdade em vez de fingir.
+    // ---- acessibilidade / notificações (fase seguinte) ---------------------
+
+    private fun renderServiceStatus() {
+        val accessibilityOn = NexaAccessibilityService.isEnabled(this)
+        val notificationsOn = NexaNotificationService.isEnabled(this)
+        accessibilityStatusView.text =
+            "Acessibilidade: " + if (accessibilityOn) "✅ ligada" else "⚪ desligada"
+        accessibilityStatusView.setTextColor(if (accessibilityOn) COLOR_ACCENT else COLOR_MUTED)
+        notificationStatusView.text =
+            "Acesso a notificações: " + if (notificationsOn) "✅ ligado" else "⚪ desligado"
+        notificationStatusView.setTextColor(if (notificationsOn) COLOR_ACCENT else COLOR_MUTED)
+    }
+
+    private fun openAccessibilitySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            respond(
+                "Abri a acessibilidade do Android. Toque em “Nexa” na lista " +
+                    "de serviços instalados e ligue. Depois é só segurar o " +
+                    "botão de volume, com a tela ligada, para me acordar.",
+                record = false
+            )
+        } catch (_: ActivityNotFoundException) {
+            respond("Não consegui abrir a tela de acessibilidade neste aparelho.", record = false)
+        }
+    }
+
+    private fun openNotificationAccessSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            respond(
+                "Abri o acesso a notificações do Android. Ligue o “Nexa” " +
+                    "na lista e depois peça “lê as notificações”.",
+                record = false
+            )
+        } catch (_: ActivityNotFoundException) {
+            respond("Não consegui abrir a tela de acesso a notificações.", record = false)
+        }
+    }
+
+    /**
+     * Ação global do celular via acessibilidade ("volta", "tela inicial",
+     * "captura a tela"...). Sem o serviço ligado, fala o motivo e abre a
+     * tela certa para ligar. Painel de notificações/configurações rápidas
+     * ainda tenta a API interna antes, como nas versões anteriores.
+     */
+    private fun globalAction(action: String) {
+        val spoken = when (action) {
+            "back" -> "Voltando."
+            "home" -> "Indo para a tela inicial."
+            "recents" -> "Abrindo os aplicativos recentes."
+            "notifications" -> "Abrindo as notificações."
+            "quick_settings" -> "Abrindo as configurações rápidas."
+            "screenshot" -> "Capturando a tela."
+            "lock" -> "Bloqueando a tela."
+            "split_screen" -> "Dividindo a tela."
+            else -> "Feito."
+        }
+        if ((action == "screenshot" || action == "lock") &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+        ) {
+            respond(
+                "Este Android é anterior ao 9, e " +
+                    (if (action == "screenshot") "capturar a tela" else "bloquear a tela") +
+                    " por acessibilidade só existe do Android 9 para cima."
+            )
+            return
+        }
+        val service = NexaAccessibilityService.instance()
+        if (service == null) {
+            if ((action == "notifications" || action == "quick_settings") &&
+                tryExpandPanel(action == "quick_settings")
+            ) {
+                respond(spoken)
+                return
+            }
+            respond(
+                "Para isso eu preciso do serviço de acessibilidade ligado. " +
+                    "Abri a tela do Android: toque em “Nexa” e ligue. " +
+                    "É uma vez só, e eu não leio o conteúdo da sua tela."
+            )
+            openAccessibilitySettingsQuietly()
+            return
+        }
+        // Fala antes de agir: voltar/home/bloquear tiram o Nexa da frente
+        // e cortariam a voz no meio se agíssemos na hora.
+        respond(spoken)
+        mainHandler.postDelayed({
+            if (!service.perform(action)) {
+                respond(
+                    when (action) {
+                        "split_screen" ->
+                            "Não consegui dividir a tela. Nem todo aparelho " +
+                                "ou aplicativo aceita tela dividida."
+                        "screenshot" -> "Não consegui capturar a tela neste aparelho."
+                        else -> "Não consegui fazer isso agora."
+                    },
+                    record = false
+                )
+            }
+        }, 700)
+    }
+
+    private fun openAccessibilitySettingsQuietly() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            // A resposta falada já explicou; sem tela, sem crash.
+        }
+    }
+
+    /** API interna antiga de abrir o painel (só alguns aparelhos aceitam). */
+    private fun tryExpandPanel(quickSettings: Boolean): Boolean =
         try {
             val service = getSystemService("statusbar")
-            val methodName = if (quickSettings) "expandSettingsPanel" else "expandNotificationsPanel"
+            val methodName =
+                if (quickSettings) "expandSettingsPanel" else "expandNotificationsPanel"
             val method = service.javaClass.getMethod(methodName)
             method.isAccessible = true
             method.invoke(service)
-            respond(if (quickSettings) "Abrindo as configurações rápidas." else "Abrindo as notificações.")
+            true
         } catch (_: Exception) {
-            respond("O Android não deixa aplicativo comum abrir " +
-                (if (quickSettings) "as configurações rápidas" else "o painel de notificações") +
-                " sem o serviço de acessibilidade. Isso fica para a fase da acessibilidade.")
+            false
         }
+
+    private fun readNotifications() {
+        val service = NexaNotificationService.instance()
+        if (service == null) {
+            respond(
+                "Para ler as notificações eu preciso do acesso a " +
+                    "notificações ligado. Abri a tela do Android: ligue o " +
+                    "“Nexa” na lista. Eu leio só em voz, nada fica gravado."
+            )
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+            }
+            return
+        }
+        val total = service.count()
+        if (total == 0) {
+            respond("Você não tem notificações agora.")
+            return
+        }
+        val summaries = service.summaries(limit = 5)
+        val parts = summaries.mapIndexed { index, summary ->
+            val detail = listOf(summary.title, summary.text)
+                .filter { it.isNotBlank() }
+                .joinToString(". ")
+                .take(180)
+            "${index + 1}. ${summary.appName}" +
+                if (detail.isBlank()) "." else ": $detail."
+        }
+        val remaining = total - summaries.size
+        val tail = if (remaining > 0) {
+            " E mais $remaining ${if (remaining == 1) "notificação" else "notificações"}."
+        } else {
+            ""
+        }
+        respond(
+            "Você tem $total ${if (total == 1) "notificação" else "notificações"}. " +
+                parts.joinToString(" ") + tail
+        )
+    }
+
+    private fun clearNotifications() {
+        val service = NexaNotificationService.instance()
+        if (service == null) {
+            respond(
+                "Para limpar as notificações eu preciso do acesso a " +
+                    "notificações ligado. Abri a tela do Android: ligue o “Nexa”."
+            )
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+            }
+            return
+        }
+        val before = service.clearAll()
+        respond(
+            if (before == 0) {
+                "Não tinha notificação para limpar."
+            } else {
+                "Limpei as notificações. Se alguma fixa ficar, é o " +
+                    "Android que não deixa descartar (ex.: música tocando)."
+            }
+        )
+    }
+
+    private fun openLatestNotification() {
+        val service = NexaNotificationService.instance()
+        if (service == null) {
+            respond(
+                "Para abrir a notificação eu preciso do acesso a " +
+                    "notificações ligado. Abri a tela do Android: ligue o “Nexa”."
+            )
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+            }
+            return
+        }
+        val app = service.openLatest()
+        respond(
+            if (app != null) {
+                "Abrindo a notificação mais recente, do $app."
+            } else {
+                "Não achei notificação que dê para abrir agora."
+            }
+        )
     }
 
     private fun darkMode(enabled: Boolean?) {

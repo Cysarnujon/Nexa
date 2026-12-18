@@ -140,8 +140,9 @@ class CommandParserTest {
         assertEquals(NexaCommand.TvPlay, parse("dá play"))
         assertEquals(NexaCommand.TvPlay, parse("retoma"))
         assertEquals(NexaCommand.TvPlay, parse("continua a tv"))
-        assertUnknown("volta")
-        assertUnknown("home")
+        // Sem "tv", volta/home são do celular (acessibilidade).
+        assertEquals(NexaCommand.GlobalAction("back"), parse("volta"))
+        assertEquals(NexaCommand.GlobalAction("home"), parse("home"))
     }
 
     // ------------------------------------------------------------- abrir app
@@ -311,8 +312,8 @@ class CommandParserTest {
         assertEquals(NexaCommand.OpenSettings("security"), parse("abre as configurações de segurança"))
         assertEquals(NexaCommand.OpenSettings("system_update"), parse("verifica atualizações"))
         assertEquals(NexaCommand.DarkMode(true), parse("ativa o modo escuro"))
-        assertEquals(NexaCommand.NotificationPanel(false), parse("mostra as notificações"))
-        assertEquals(NexaCommand.NotificationPanel(true), parse("abre as configurações rápidas"))
+        assertEquals(NexaCommand.GlobalAction("notifications"), parse("mostra as notificações"))
+        assertEquals(NexaCommand.GlobalAction("quick_settings"), parse("abre as configurações rápidas"))
     }
 
     @Test
@@ -342,5 +343,53 @@ class CommandParserTest {
         assertEquals(NexaCommand.SensorsInfo, parse("quais sensores tem"))
         assertEquals(NexaCommand.OpenApp("play store"), parse("abre a Play Store"))
         assertEquals(NexaCommand.OpenApp("navegador"), parse("abre o navegador"))
+    }
+
+    // --------------------------------- acessibilidade / notificações (v3)
+
+    @Test
+    fun acoesGlobaisDoCelular() {
+        assertEquals(NexaCommand.GlobalAction("back"), parse("volta"))
+        assertEquals(NexaCommand.GlobalAction("back"), parse("voltar"))
+        assertEquals(NexaCommand.GlobalAction("home"), parse("tela inicial"))
+        assertEquals(NexaCommand.GlobalAction("home"), parse("vai pra tela inicial"))
+        assertEquals(NexaCommand.GlobalAction("recents"), parse("aplicativos recentes"))
+        assertEquals(NexaCommand.GlobalAction("recents"), parse("abre os recentes"))
+        assertEquals(NexaCommand.GlobalAction("notifications"), parse("abre as notificações"))
+        assertEquals(NexaCommand.GlobalAction("quick_settings"), parse("configurações rápidas"))
+        assertEquals(NexaCommand.GlobalAction("screenshot"), parse("captura a tela"))
+        assertEquals(NexaCommand.GlobalAction("screenshot"), parse("tira print"))
+        assertEquals(NexaCommand.GlobalAction("screenshot"), parse("tira um print da tela"))
+        assertEquals(NexaCommand.GlobalAction("lock"), parse("bloqueia a tela"))
+        assertEquals(NexaCommand.GlobalAction("split_screen"), parse("divide a tela"))
+    }
+
+    @Test
+    fun notificacoesLerLimparAbrir() {
+        assertEquals(NexaCommand.ReadNotifications, parse("lê as notificações"))
+        assertEquals(NexaCommand.ReadNotifications, parse("ler notificações"))
+        assertEquals(NexaCommand.ReadNotifications, parse("tem alguma notificação"))
+        assertEquals(NexaCommand.ClearNotifications, parse("limpa as notificações"))
+        assertEquals(NexaCommand.ClearNotifications, parse("descarta as notificações"))
+        assertEquals(NexaCommand.OpenLatestNotification, parse("abre a última notificação"))
+        assertEquals(NexaCommand.OpenLatestNotification, parse("abre a notificação"))
+    }
+
+    @Test
+    fun regressoesTvMidiaComAcessibilidade() {
+        // TV continua TV.
+        assertEquals(NexaCommand.TvBack, parse("volta na TV"))
+        assertEquals(NexaCommand.TvHome, parse("tela inicial da TV"))
+        assertEquals(NexaCommand.TvHome, parse("home da tv"))
+        assertEquals(NexaCommand.TvChannelDown(1), parse("volta o canal"))
+        // Pausa/volume sozinhos continuam TV.
+        assertEquals(NexaCommand.TvPause, parse("pausa"))
+        assertEquals(NexaCommand.TvVolumeUp(1), parse("aumenta o volume"))
+        // Mídia do celular continua mídia.
+        assertEquals(NexaCommand.MediaControl("previous"), parse("volta a música"))
+        assertEquals(NexaCommand.MediaControl("pause"), parse("pausa a música"))
+        // Tela de configurações de notificações continua abrindo a tela.
+        assertEquals(NexaCommand.OpenSettings("notifications"),
+            parse("abre as configurações de notificações"))
     }
 }
