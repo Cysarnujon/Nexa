@@ -1,5 +1,7 @@
 package com.nexus.nexa
 
+import java.util.Locale
+
 /**
  * Extrai o comando que vem depois da palavra de ativação.
  * Retorna "" quando a frase contém apenas a palavra-chave e null
@@ -14,7 +16,7 @@ object NexaWakeWordMatcher {
     fun extractCommand(transcript: String): String? {
         val trimmed = transcript.trim()
         val match = wakePrefix.find(trimmed) ?: return null
-        return trimmed.substring(match.range.last + 1).trim()
+        return trimmed.substring(match.range.last + 1).trim().lowercase(Locale.ROOT)
     }
 
     fun isWakeOnly(transcript: String): Boolean =
