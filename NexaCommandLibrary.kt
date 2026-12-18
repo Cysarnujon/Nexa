@@ -1,0 +1,339 @@
+package com.nexus.nexa
+
+/**
+ * Biblioteca de comandos do Nexa (menu lateral esquerdo).
+ *
+ * Estrutura de dados no código espelhando `comandos-android.md`:
+ * categorias -> subcategorias -> comandos. Cada comando tem título,
+ * frase de exemplo (quando executável, tocar executa; quando é modelo
+ * com lacuna, tocar preenche a barra de digitar) e selo de estado:
+ * ✅ funciona, 🔐 precisa de permissão especial/acessibilidade ligada,
+ * ⏳ planejado/fase seguinte, ⛔ o Android não permite para app comum
+ * (nesses casos, quando faz sentido, o Nexa abre a tela do sistema).
+ *
+ * A categoria "Apps" é dinâmica: os aplicativos instalados entram em
+ * tempo de execução (ver MainActivity), sem travar a interface.
+ */
+enum class NexaCommandStatus(val badge: String, val label: String) {
+    OK("✅", "Funciona"),
+    LOCK("🔐", "Precisa ligar permissão/acessibilidade"),
+    SOON("⏳", "Planejado"),
+    BLOCKED("⛔", "Android não permite direto")
+}
+
+data class NexaLibraryCommand(
+    val title: String,
+    /** Frase de exemplo; null quando ainda não é executável. */
+    val phrase: String?,
+    val status: NexaCommandStatus,
+    /** true = modelo com lacuna (ex.: "rota para …"): preenche a barra. */
+    val template: Boolean = false,
+    val note: String? = null
+)
+
+data class NexaLibrarySubcategory(
+    val title: String,
+    val commands: List<NexaLibraryCommand>
+)
+
+data class NexaLibraryCategory(
+    val title: String,
+    val icon: String,
+    val subcategories: List<NexaLibrarySubcategory>
+)
+
+object NexaCommandLibrary {
+
+    private fun ok(title: String, phrase: String, note: String? = null) =
+        NexaLibraryCommand(title, phrase, NexaCommandStatus.OK, note = note)
+
+    private fun lock(title: String, phrase: String, note: String? = null) =
+        NexaLibraryCommand(title, phrase, NexaCommandStatus.LOCK, note = note)
+
+    private fun soon(title: String, note: String? = null) =
+        NexaLibraryCommand(title, null, NexaCommandStatus.SOON, note = note)
+
+    private fun blocked(title: String, phrase: String? = null, note: String? = null) =
+        NexaLibraryCommand(title, phrase, NexaCommandStatus.BLOCKED, note = note)
+
+    private fun model(title: String, phrase: String, note: String? = null) =
+        NexaLibraryCommand(title, phrase, NexaCommandStatus.OK, template = true, note = note)
+
+    val categories: List<NexaLibraryCategory> = listOf(
+        NexaLibraryCategory(
+            "Android", "🤖",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Controle do celular",
+                    listOf(
+                        ok("Aumentar volume do celular", "aumenta o volume do celular"),
+                        ok("Diminuir volume do celular", "diminui o volume do celular"),
+                        ok("Volume da mídia", "aumenta o volume da mídia"),
+                        ok("Volume do toque", "aumenta o volume do toque"),
+                        ok("Silenciar o celular", "silencia o celular"),
+                        ok("Modo silencioso", "modo silencioso"),
+                        ok("Modo vibração", "modo vibração"),
+                        ok("Modo normal (som)", "tira do silencioso"),
+                        blocked("Modo avião", "abre o modo avião", "Abre a tela do sistema"),
+                        blocked("Wi-Fi ligar/desligar", "abre o wi-fi", "Abre as configurações de Wi-Fi"),
+                        blocked("Bluetooth ligar/desligar", "abre o bluetooth", "Abre as configurações de Bluetooth"),
+                        ok("Ligar a lanterna", "liga a lanterna"),
+                        ok("Desligar a lanterna", "desliga a lanterna"),
+                        lock("Aumentar o brilho", "aumenta o brilho", "Conceder “alterar configurações” uma vez"),
+                        lock("Diminuir o brilho", "diminui o brilho", "Conceder “alterar configurações” uma vez"),
+                        ok("Economia de bateria", "abre a economia de bateria", "Abre a tela do sistema"),
+                        ok("Nível da bateria", "quanto tem de bateria"),
+                        lock("Bloquear a tela", "bloqueia a tela", "Acessibilidade ligada; Android 9+"),
+                        lock("Captura de tela", "tira print", "Acessibilidade ligada; Android 9+"),
+                        soon("Gravar a tela", "Exige consentimento do sistema a cada gravação"),
+                        blocked("Reiniciar / desligar o celular", null, "Só sistema/root")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Aplicativos",
+                    listOf(
+                        model("Abrir aplicativo pelo nome", "abre o ", "Complete com o nome do app"),
+                        soon("Fechar aplicativo", "“Volta”, “tela inicial” e recentes já funcionam"),
+                        lock("Aplicativos recentes", "aplicativos recentes", "Acessibilidade ligada"),
+                        ok("Abrir configurações", "abre as configurações"),
+                        ok("Abrir a câmera", "abre a câmera"),
+                        ok("Abrir a galeria", "abre a galeria"),
+                        ok("Abrir contatos", "abre os contatos"),
+                        ok("Abrir o telefone", "abre o telefone"),
+                        ok("Abrir mensagens", "abre as mensagens"),
+                        ok("Abrir o navegador", "abre o navegador"),
+                        ok("Abrir a Play Store", "abre a play store"),
+                        model("Desinstalar aplicativo", "desinstala o ", "Abre a confirmação do Android"),
+                        ok("Aplicativos instalados", "quais aplicativos instalados")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Chamadas e mensagens",
+                    listOf(
+                        model("Ligar para contato", "liga para ", "Abre o discador preenchido"),
+                        soon("Atender / recusar / encerrar chamada"),
+                        model("Enviar SMS", "manda sms para ", "Complete: nome dizendo a mensagem"),
+                        soon("Ler SMS"),
+                        soon("Criar contato", "Abrir contatos já funciona"),
+                        model("Pesquisar contato", "pesquisa contato "),
+                        soon("Compartilhar contato")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Internet e conectividade",
+                    listOf(
+                        blocked("Conectar ao Wi-Fi", "abre o wi-fi", "Abre a tela de redes"),
+                        blocked("Ponto de acesso / compartilhar internet", "abre o ponto de acesso", "Abre a tela de rede"),
+                        blocked("NFC ligar/desligar", "abre o nfc", "Abre a tela de NFC"),
+                        ok("Conectar dispositivo Bluetooth", "abre o bluetooth", "Abre a tela de Bluetooth"),
+                        ok("Ver redes disponíveis", "abre o wi-fi", "Na tela de Wi-Fi")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Áudio e mídia",
+                    listOf(
+                        ok("Tocar música", "toca música"),
+                        ok("Pausar a música", "pausa a música"),
+                        ok("Próxima música", "próxima música"),
+                        ok("Música anterior", "música anterior"),
+                        ok("Avançar o áudio", "avança o áudio"),
+                        ok("Retroceder o áudio", "retrocede o áudio"),
+                        soon("Reproduzir playlist/vídeo específico", "Depende do app de música"),
+                        soon("Ativar legendas", "Depende do app que está tocando")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Tela e navegação",
+                    listOf(
+                        lock("Voltar", "volta", "Acessibilidade ligada"),
+                        lock("Tela inicial", "tela inicial", "Acessibilidade ligada"),
+                        lock("Painel de notificações", "abre as notificações", "Acessibilidade ligada"),
+                        lock("Configurações rápidas", "configurações rápidas", "Acessibilidade ligada"),
+                        soon("Girar tela / bloquear rotação"),
+                        ok("Modo escuro", "ativa o modo escuro", "Abre as configurações de tela"),
+                        ok("Modo claro", "ativa o modo claro", "Abre as configurações de tela"),
+                        ok("Tamanho da fonte/tela", "abre as configurações de tela"),
+                        lock("Dividir a tela", "divide a tela", "Acessibilidade ligada"),
+                        lock("Não perturbe", "ativa o não perturbe", "Conceder acesso uma vez")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Arquivos e armazenamento",
+                    listOf(
+                        ok("Gerenciador de arquivos", "abre o gerenciador de arquivos"),
+                        soon("Criar/copiar/mover/renomear/excluir arquivo", "Dentro do gerenciador"),
+                        soon("Pesquisar arquivo"),
+                        ok("Espaço livre", "quanto espaço livre")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Notificações",
+                    listOf(
+                        lock("Mostrar notificações", "abre as notificações", "Acessibilidade ligada"),
+                        lock("Ler notificações", "lê as notificações", "Acesso a notificações ligado"),
+                        lock("Limpar notificações", "limpa as notificações", "Acesso a notificações ligado"),
+                        lock("Abrir última notificação", "abre a última notificação", "Acesso a notificações ligado"),
+                        ok("Silenciar notificações", "ativa o não perturbe", "Com acesso concedido")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Localização e mapas",
+                    listOf(
+                        blocked("Localização ligar/desligar", "abre a localização", "Abre a tela de localização"),
+                        lock("Onde estou", "onde estou", "Permissão de localização pedida na hora"),
+                        ok("Abrir os mapas", "abre os mapas"),
+                        model("Traçar rota", "rota para "),
+                        soon("Compartilhar localização")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Segurança e privacidade",
+                    listOf(
+                        ok("Permissões dos aplicativos", "abre as permissões"),
+                        ok("Configurações de segurança", "abre as configurações de segurança"),
+                        soon("Gerenciador de senhas", "Depende do aparelho/conta"),
+                        ok("Verificar atualizações", "verifica atualizações", "Abre a tela do sistema"),
+                        ok("Dispositivos conectados", "abre o bluetooth", "Nas configurações de Bluetooth")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Sensores e hardware",
+                    listOf(
+                        ok("Sensores disponíveis", "quais sensores"),
+                        soon("Orientação / acelerômetro / giroscópio ao vivo"),
+                        ok("Temperatura e carga da bateria", "quanto tem de bateria"),
+                        ok("Informações do aparelho", "informações do aparelho")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Automação",
+                    listOf(
+                        soon("Rotinas e sequências", "Ex.: “modo cinema” = TV + Netflix + volume"),
+                        soon("Gatilhos (Wi-Fi, Bluetooth, horário, abrir app)"),
+                        soon("Atalhos e regras condicionais", "Frases não entendidas já ficam guardadas")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Hora, alarme e timer",
+                    listOf(
+                        ok("Que horas são", "que horas são"),
+                        ok("Que dia é hoje", "que dia é hoje"),
+                        model("Criar alarme", "alarme para as ", "Ex.: alarme para as 7 e meia"),
+                        model("Criar timer", "timer de ", "Ex.: timer de 10 minutos"),
+                        ok("Ajuda", "ajuda")
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
+            "TV", "📺",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Philips / Android TV",
+                    listOf(
+                        ok("Ligar a TV", "liga a TV"),
+                        ok("Desligar a TV", "desliga a TV"),
+                        ok("Aumentar o volume da TV", "aumenta o volume"),
+                        ok("Diminuir o volume da TV", "diminui o volume"),
+                        model("Volume exato da TV", "volume ", "Ex.: volume 20"),
+                        ok("Silenciar a TV", "silencia a TV"),
+                        ok("Canal para cima", "canal para cima"),
+                        ok("Canal para baixo", "canal para baixo"),
+                        ok("Netflix na TV", "abre a Netflix na TV"),
+                        ok("YouTube na TV", "abre o YouTube na TV"),
+                        ok("Prime Video na TV", "abre o Prime na TV"),
+                        ok("Tela inicial da TV", "tela inicial da TV"),
+                        ok("Voltar na TV", "volta na TV"),
+                        ok("Pausar na TV", "pausa"),
+                        ok("Continuar na TV", "continua")
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
+            "YouTube", "▶️",
+            listOf(
+                NexaLibrarySubcategory(
+                    "No celular",
+                    listOf(
+                        ok("Abrir o YouTube", "abre o youtube"),
+                        model("Pesquisar no YouTube", "procura no youtube "),
+                        soon("Tocar/pausar vídeo por voz", "Depende do app; “pausa a música” já funciona")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Na TV",
+                    listOf(
+                        ok("YouTube na TV", "abre o YouTube na TV")
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
+            "WhatsApp", "💬",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Mensagens e chamadas",
+                    listOf(
+                        ok("Abrir o WhatsApp", "abre o whatsapp"),
+                        soon("Enviar mensagem no WhatsApp", "Via acessibilidade, fase seguinte"),
+                        soon("Ligar pelo WhatsApp", "“Liga para …” abre o discador do celular")
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
+            "Navegador", "🌐",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Busca e páginas",
+                    listOf(
+                        ok("Abrir o navegador", "abre o navegador"),
+                        model("Pesquisar na web", "pesquisa "),
+                        soon("Abrir site pelo endereço")
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
+            "Apps", "🧩",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Gerenciar",
+                    listOf(
+                        ok("Quais aplicativos instalados", "quais aplicativos instalados"),
+                        model("Desinstalar aplicativo", "desinstala o ")
+                    )
+                )
+                // Subcategoria "Instalados" entra dinamicamente na UI.
+            )
+        )
+    )
+
+    /** Total de comandos do catálogo fixo (sem os apps dinâmicos). */
+    val totalCommands: Int
+        get() = categories.sumOf { category ->
+            category.subcategories.sumOf { it.commands.size }
+        }
+
+    /** Busca sem acento/caixa em título, frase e nomes de categoria. */
+    fun search(query: String): List<Triple<String, String, NexaLibraryCommand>> {
+        val wanted = CommandParser.normalize(query)
+        if (wanted.isBlank()) return emptyList()
+        val results = mutableListOf<Triple<String, String, NexaLibraryCommand>>()
+        for (category in categories) {
+            for (subcategory in category.subcategories) {
+                for (command in subcategory.commands) {
+                    val haystack = CommandParser.normalize(
+                        "${category.title} ${subcategory.title} ${command.title} " +
+                            "${command.phrase ?: ""} ${command.note ?: ""}"
+                    )
+                    if (wanted.split(' ').all { it in haystack }) {
+                        results.add(Triple(category.title, subcategory.title, command))
+                    }
+                }
+            }
+        }
+        return results
+    }
+}

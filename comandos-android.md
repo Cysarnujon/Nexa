@@ -19,6 +19,12 @@ Legenda:
 > "tela inicial" sozinhos são do **celular**; "volta na TV" e "tela
 > inicial da TV" são da TV.
 >
+> **Biblioteca de comandos**: este catálogo também vive dentro do app,
+> no menu lateral esquerdo (☰), junto das categorias TV, YouTube,
+> WhatsApp, Navegador e Apps (instalados dinâmicos), com busca e
+> toque para executar. A estrutura no código é `NexaCommandLibrary.kt`
+> e espelha este arquivo.
+>
 > **Segurar volume**: com a acessibilidade ligada, segurar volume + ou −
 > por ~600 ms, com a **tela ligada** e em qualquer aplicativo, acorda o
 > Nexa já ouvindo. Toque curto continua ajustando o volume normalmente.

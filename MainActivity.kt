@@ -316,51 +316,310 @@ open class MainActivity : AppCompatActivity() {
             isSingleLine = true
         }
 
-    protected open fun buildUi(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(COLOR_BG)
-            setPadding(dp(20), dp(24), dp(20), dp(32))
+    // ---- navegação (abas + menu lateral) -----------------------------------
+    private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico
+    private val tabPages = mutableListOf<View>()
+    private val tabButtons = mutableListOf<TextView>()
+    private var drawerScrim: View? = null
+    private var drawerPanel: LinearLayout? = null
+    private var drawerOpen = false
+    private var libraryContainer: LinearLayout? = null
+    private var librarySearchInput: EditText? = null
+    private val expandedCategories = mutableSetOf("Android")
+    private var installedAppsCache: List<Pair<String, String>>? = null
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(20).toFloat()
+            setColor(COLOR_SURFACE)
+            setStroke(dp(1), COLOR_SURFACE_ALT)
+        }
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+    }
+
+    private fun cardTitle(icon: String, text: String): TextView =
+        label("$icon  $text", 18f, COLOR_TEXT, bold = true).apply {
+            setPadding(0, 0, 0, dp(10))
         }
 
-        root.addView(label("Nexa", 36f, COLOR_ACCENT, bold = true))
-        root.addView(label("Seu assistente pessoal — toque e fale", 15f, COLOR_MUTED).apply {
-            setPadding(0, dp(2), 0, dp(18))
-        })
+    private fun iconButton(symbol: String, description: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = symbol
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_TEXT)
+            contentDescription = description
+            background = roundedBg(COLOR_SURFACE, 14)
+            setOnClickListener { onClick() }
+        }
 
-        // Botão grande de microfone.
+    private fun chip(text: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = "“$text”"
+            textSize = 13f
+            setTextColor(COLOR_TEXT)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(18).toFloat()
+                setColor(COLOR_SURFACE)
+                setStroke(dp(1), COLOR_SURFACE_ALT)
+            }
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener { onClick() }
+        }
+
+    /**
+     * Tela completa reorganizada (mockups do Fernando): home limpa só com
+     * botão grande FALAR, barra de digitar estilo chat e atalhos; TV,
+     * Acessibilidade e Histórico em abas próprias na barra inferior;
+     * menu lateral esquerdo (☰) com a Biblioteca de comandos.
+     * A faixa inferior tem UI própria e não passa por aqui.
+     */
+    protected open fun buildUi(): View {
+        tabPages.clear()
+        tabButtons.clear()
+
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(COLOR_BG)
+        }
+
+        // ---- topo: menu lateral, título, engrenagem e sino ----------------
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(6))
+        }
+        topBar.addView(
+            iconButton("☰", "Abrir biblioteca de comandos") { openDrawer() },
+            LinearLayout.LayoutParams(dp(46), dp(46))
+        )
+        val titleColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        titleColumn.addView(label("〰 Nexa", 30f, COLOR_ACCENT, bold = true))
+        titleColumn.addView(
+            label("Seu assistente pessoal — toque e fale", 13f, COLOR_MUTED)
+        )
+        topBar.addView(
+            titleColumn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        topBar.addView(
+            iconButton("⚙", "Acessibilidade e notificações") { selectTab(2) },
+            LinearLayout.LayoutParams(dp(46), dp(46))
+        )
+        topBar.addView(
+            iconButton("🔔", "Ler notificações") { executeCommand("lê as notificações") },
+            LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(8) }
+        )
+        shell.addView(topBar)
+
+        // ---- páginas das abas ----------------------------------------------
+        val pages = android.widget.FrameLayout(this)
+        val homePage = buildHomePage()
+        val tvPage = buildTvPage()
+        val accessPage = buildAccessibilityPage()
+        val historyPage = buildHistoryPage()
+        tabPages.addAll(listOf(homePage, tvPage, accessPage, historyPage))
+        tabPages.forEach { pages.addView(it) }
+        shell.addView(
+            pages,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+
+        // ---- barra de navegação inferior ------------------------------------
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(COLOR_SURFACE)
+            setPadding(dp(8), dp(6), dp(8), dp(10))
+        }
+        val tabs = listOf(
+            "⌂" to "Início",
+            "📺" to "TV",
+            "♿" to "Acessibilidade",
+            "🕘" to "Histórico"
+        )
+        tabs.forEachIndexed { index, (icon, name) ->
+            val button = TextView(this).apply {
+                text = "$icon\n$name"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                contentDescription = "Aba $name"
+                setPadding(0, dp(6), 0, dp(4))
+                setOnClickListener { selectTab(index) }
+            }
+            tabButtons.add(button)
+            bottomBar.addView(
+                button,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        shell.addView(bottomBar)
+        selectTab(0)
+
+        // ---- menu lateral (drawer feito à mão, sem dependência nova) -------
+        val frame = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(COLOR_BG)
+        }
+        frame.addView(
+            shell,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        val scrim = View(this).apply {
+            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            visibility = View.GONE
+            setOnClickListener { closeDrawer() }
+        }
+        drawerScrim = scrim
+        frame.addView(
+            scrim,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        val drawer = buildDrawer()
+        drawerPanel = drawer
+        val drawerWidth = (resources.displayMetrics.widthPixels * 0.86f).toInt()
+            .coerceAtMost(dp(380))
+        frame.addView(
+            drawer,
+            android.widget.FrameLayout.LayoutParams(
+                drawerWidth,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.START
+            )
+        )
+        drawer.translationX = -drawerWidth.toFloat()
+        drawer.visibility = View.GONE
+        return frame
+    }
+
+    private fun selectTab(index: Int) {
+        currentTab = index
+        tabPages.forEachIndexed { i, page ->
+            page.visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        tabButtons.forEachIndexed { i, button ->
+            button.setTextColor(if (i == index) COLOR_ACCENT else COLOR_MUTED)
+            button.background = if (i == index) {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(14).toFloat()
+                    setColor(COLOR_SURFACE_ALT)
+                }
+            } else {
+                null
+            }
+        }
+        if (index == 2) renderServiceStatus()
+        if (index == 1) renderTvStatus()
+        if (index == 3) {
+            renderHistory()
+            renderUnknown()
+        }
+    }
+
+    override fun onBackPressed() {
+        when {
+            drawerOpen -> closeDrawer()
+            currentTab != 0 && !stripMode -> selectTab(0)
+            else -> super.onBackPressed()
+        }
+    }
+
+    // ---- aba Início (home limpa) --------------------------------------------
+
+    private fun buildHomePage(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(10), dp(20), dp(14))
+        }
+
+        // Botão grande circular com anel, como nos mockups.
+        val ring = android.widget.FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(2), COLOR_ACCENT_DARK)
+            }
+        }
         micButton = Button(this).apply {
-            text = "🎤\nFalar"
-            textSize = 22f
+            text = "🎤\nFALAR"
+            textSize = 24f
+            isAllCaps = false
             setTextColor(Color.parseColor("#06251F"))
             setTypeface(typeface, Typeface.BOLD)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(COLOR_ACCENT)
             }
+            contentDescription = "Falar com o Nexa"
             setOnClickListener {
                 if (listening) stopListening() else startListening()
             }
         }
-        root.addView(micButton, LinearLayout.LayoutParams(dp(150), dp(150)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(16)
+        ring.addView(
+            micButton,
+            android.widget.FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER)
+        )
+        root.addView(
+            ring,
+            LinearLayout.LayoutParams(dp(204), dp(204)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(18)
+            }
+        )
+        root.addView(label("Toque para falar", 16f, COLOR_MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
         })
 
-        heardView = label("Toque no microfone e diga um comando.", 15f, COLOR_MUTED)
+        // Resposta discreta acima da barra de digitar.
+        heardView = label("", 14f, COLOR_MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(16), dp(8), 0)
+        }
         root.addView(heardView)
-        responseView = label("", 19f, COLOR_TEXT, bold = true).apply {
-            setPadding(0, dp(6), 0, dp(4))
+        responseView = label("", 18f, COLOR_TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(4), dp(8), dp(10))
         }
         root.addView(responseView)
 
-        // Digitar comando (testar sem falar).
+        val spacer = View(this)
+        root.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
+
+        // Barra de digitar estilo chat: campo + microfone + enviar.
         val typedRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, 0)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(28).toFloat()
+                setColor(COLOR_SURFACE)
+                setStroke(dp(1), COLOR_SURFACE_ALT)
+            }
+            setPadding(dp(16), dp(4), dp(6), dp(4))
         }
-        typedInput = textField("Ou digite um comando…").apply {
+        typedInput = EditText(this).apply {
+            hint = "Ou digite um comando…"
+            setHintTextColor(COLOR_MUTED)
+            setTextColor(COLOR_TEXT)
+            textSize = 16f
+            background = null
+            isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
@@ -371,22 +630,78 @@ open class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        typedRow.addView(typedInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        typedRow.addView(actionButton("Enviar", accent = true).apply {
+        typedRow.addView(
+            typedInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        typedRow.addView(
+            iconButton("🎤", "Falar") {
+                if (listening) stopListening() else startListening()
+            }.apply { background = null },
+            LinearLayout.LayoutParams(dp(44), dp(44))
+        )
+        val sendButton = TextView(this).apply {
+            text = "➤"
+            textSize = 19f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#06251F"))
+            contentDescription = "Enviar comando"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_ACCENT)
+            }
             setOnClickListener { submitTyped() }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { leftMargin = dp(10) })
-        root.addView(typedRow)
+        }
+        typedRow.addView(sendButton, LinearLayout.LayoutParams(dp(46), dp(46)))
+        root.addView(
+            typedRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
 
-        // ---- TV ------------------------------------------------------------
-        root.addView(sectionTitle("TV Philips / Android TV"))
+        // Atalhos de comando abaixo da barra, acima da navegação inferior.
+        val shortcuts = listOf(
+            "liga a TV", "aumenta o volume", "abre a Netflix na TV",
+            "alarme para 7h", "liga a lanterna", "que horas são"
+        )
+        val chipScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, dp(12), 0, dp(2))
+        }
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        shortcuts.forEach { phrase ->
+            chipRow.addView(
+                chip(phrase) { executeCommand(phrase) },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(8) }
+            )
+        }
+        chipScroll.addView(chipRow)
+        root.addView(chipScroll)
+        return root
+    }
+
+    // ---- aba TV --------------------------------------------------------------
+
+    private fun buildTvPage(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(28))
+        }
+        val tvCard = card()
+        tvCard.addView(cardTitle("📺", "TV Philips / Android TV"))
         tvStatusView = label("", 15f, COLOR_TEXT)
-        root.addView(tvStatusView)
+        tvCard.addView(tvStatusView)
 
         val tvButtonsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(12), 0, 0)
         }
         tvButtonsRow.addView(actionButton("Buscar TVs na rede").apply {
             setOnClickListener { startTvDiscovery() }
@@ -397,24 +712,22 @@ open class MainActivity : AppCompatActivity() {
         tvButtonsRow.addView(tvConnectButton, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(10) })
-        root.addView(tvButtonsRow)
+        tvCard.addView(tvButtonsRow)
 
         discoveredContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, 0)
         }
-        root.addView(discoveredContainer)
+        tvCard.addView(discoveredContainer)
 
         val manualRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        manualIpInput = textField("IP da TV (ex.: 192.168.0.10)").apply {
-            inputType = android.text.InputType.TYPE_CLASS_TEXT
-        }
+        manualIpInput = textField("IP da TV (ex.: 192.168.0.10)")
         manualRow.addView(manualIpInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        manualRow.addView(actionButton("Parear").apply {
+        manualRow.addView(actionButton("Parear", accent = true).apply {
             setOnClickListener {
                 val host = manualIpInput.text.toString().trim()
                 if (host.isEmpty()) {
@@ -426,9 +739,8 @@ open class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(10) })
-        root.addView(manualRow)
+        tvCard.addView(manualRow)
 
-        // Código de pareamento (aparece quando a TV mostra o código).
         pairingCodeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -436,7 +748,6 @@ open class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         pairingCodeInput = textField("Código de 6 caracteres da TV").apply {
-            // A TV mostra hex maiúsculo; aceitamos qualquer caixa.
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         }
@@ -446,67 +757,126 @@ open class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(10) })
-        root.addView(pairingCodeRow)
+        tvCard.addView(pairingCodeRow)
 
         forgetTvButton = actionButton("Esquecer TV").apply {
             setTextColor(COLOR_DANGER)
             setOnClickListener { forgetTv() }
         }
-        root.addView(forgetTvButton, LinearLayout.LayoutParams(
+        tvCard.addView(forgetTvButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) })
+        ).apply { topMargin = dp(12) })
+        root.addView(tvCard)
 
-        // ---- Acessibilidade e notificações ---------------------------------
-        root.addView(sectionTitle("Acessibilidade e notificações"))
         root.addView(label(
-            "Opcionais, ligados uma vez nas telas do Android. Acessibilidade " +
-                "libera segurar o botão de volume para acordar o Nexa (tela " +
-                "ligada) e comandos como “volta”, “tela inicial”, “captura a " +
-                "tela” e “bloqueia a tela”. Acesso a notificações libera " +
-                "“lê as notificações” e “limpa as notificações” — lidas só " +
-                "em voz, nada fica gravado.",
+            "Depois de parear, fale “liga a TV”, “aumenta o volume”, " +
+                "“abre a Netflix na TV”, “pausa” e “continua”.",
             13f, COLOR_MUTED
-        ).apply { setPadding(0, 0, 0, dp(10)) })
-        accessibilityStatusView = label("", 15f, COLOR_TEXT)
-        root.addView(accessibilityStatusView)
-        notificationStatusView = label("", 15f, COLOR_TEXT).apply {
-            setPadding(0, dp(4), 0, 0)
+        ).apply { setPadding(dp(4), dp(16), dp(4), 0) })
+        return ScrollView(this).apply { addView(root) }
+    }
+
+    // ---- aba Acessibilidade ---------------------------------------------------
+
+    private fun buildAccessibilityPage(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(28))
         }
-        root.addView(notificationStatusView)
+        val accessCard = card()
+        accessCard.addView(cardTitle("♿", "Acessibilidade e Notificações"))
+        accessCard.addView(label(
+            "Opcionais, ligados uma vez nas telas do Android. Acessibilidade " +
+                "libera o botão flutuante, segurar o botão de volume para " +
+                "acordar o Nexa (tela ligada) e comandos como “volta”, " +
+                "“tela inicial”, “captura a tela” e “bloqueia a tela”. " +
+                "Acesso a notificações libera “lê as notificações” e " +
+                "“limpa as notificações” — lidas só em voz, nada gravado.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, 0, 0, dp(12)) })
+
+        fun statusRow(title: String): Pair<LinearLayout, TextView> {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            row.addView(
+                label(title, 16f, COLOR_TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            val state = label("", 15f, COLOR_MUTED)
+            row.addView(state)
+            return row to state
+        }
+        val (accessRow, accessState) = statusRow("Acessibilidade")
+        accessibilityStatusView = accessState
+        accessCard.addView(accessRow)
+        val (notifRow, notifState) = statusRow("Acesso a notificações")
+        notificationStatusView = notifState
+        accessCard.addView(notifRow)
+
         val serviceButtonsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(12), 0, 0)
         }
         serviceButtonsRow.addView(actionButton("Ligar acessibilidade").apply {
             setOnClickListener { openAccessibilitySettings() }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        serviceButtonsRow.addView(actionButton("Acesso a notificações").apply {
+        serviceButtonsRow.addView(actionButton("Permitir notificações").apply {
             setOnClickListener { openNotificationAccessSettings() }
         }, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(10) })
-        root.addView(serviceButtonsRow)
-        // Diagnóstico do segurar-volume: mostra se a tecla chega ao
-        // serviço, se o gesto foi detectado e o resultado da abertura.
+        accessCard.addView(serviceButtonsRow)
+
+        // Diagnóstico recolhível do segurar-volume/botão flutuante.
         wakeDiagnosticView = label("", 13f, COLOR_MUTED).apply {
-            setPadding(0, dp(12), 0, 0)
+            visibility = View.GONE
+            setPadding(0, dp(10), 0, 0)
         }
-        root.addView(wakeDiagnosticView)
+        val diagnosticToggle = label("Diagnóstico  ▾", 15f, COLOR_ACCENT, bold = true).apply {
+            setPadding(0, dp(16), 0, dp(4))
+            setOnClickListener {
+                val show = wakeDiagnosticView.visibility != View.VISIBLE
+                wakeDiagnosticView.visibility = if (show) View.VISIBLE else View.GONE
+                text = if (show) "Diagnóstico  ▴" else "Diagnóstico  ▾"
+                if (show) renderServiceStatus()
+            }
+        }
+        accessCard.addView(diagnosticToggle)
+        accessCard.addView(wakeDiagnosticView)
+        root.addView(accessCard)
+        return ScrollView(this).apply { addView(root) }
+    }
 
-        // ---- Histórico ------------------------------------------------------
-        root.addView(sectionTitle("Histórico"))
+    // ---- aba Histórico ----------------------------------------------------------
+
+    private fun buildHistoryPage(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(28))
+        }
+        val historyCard = card()
+        historyCard.addView(cardTitle("🕘", "Histórico & Sugestões"))
         historyContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(historyContainer)
+        historyCard.addView(historyContainer)
+        root.addView(historyCard)
 
-        // ---- Não entendidas -------------------------------------------------
-        root.addView(sectionTitle("Frases não entendidas"))
-        root.addView(label(
-            "Guarde para ensinar o Nexa depois. Ficam salvas no aparelho.",
+        val unknownCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        unknownCard.addView(cardTitle("💡", "Frases não entendidas"))
+        unknownCard.addView(label(
+            "Guardadas para ensinar o Nexa depois. Ficam salvas no aparelho.",
             13f, COLOR_MUTED
         ).apply { setPadding(0, 0, 0, dp(8)) })
         unknownContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(unknownContainer)
-        root.addView(actionButton("Limpar lista").apply {
+        unknownCard.addView(unknownContainer)
+        unknownCard.addView(actionButton("Limpar lista").apply {
             setOnClickListener {
                 unknownPhrases.clear()
                 saveUnknownPhrases()
@@ -514,22 +884,295 @@ open class MainActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
+        ).apply { topMargin = dp(10) })
+        root.addView(unknownCard)
 
-        root.addView(label(
-            "Exemplos: “liga a TV”, “aumenta o volume”, “abre a Netflix na TV”, " +
-                "“abre o WhatsApp”, “liga para Maria”, “alarme para as 7 e meia”, " +
-                "“timer de 10 minutos”, “liga a lanterna”, “quanto tem de bateria”, " +
-                "“pesquisa receita de bolo”, “que horas são”, “volta”, " +
-                "“lê as notificações”, “ajuda”.",
-            13f, COLOR_MUTED
-        ).apply { setPadding(0, dp(24), 0, 0) })
+        val examplesCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        examplesCard.addView(cardTitle("✨", "Exemplos de comandos"))
+        val examples = listOf(
+            "liga a TV", "aumenta o volume", "abre a Netflix na TV",
+            "abre o WhatsApp", "liga para Maria", "alarme para as 7 e meia",
+            "timer de 10 minutos", "liga a lanterna", "quanto tem de bateria",
+            "pesquisa receita de bolo", "que horas são", "volta",
+            "lê as notificações", "ajuda"
+        )
+        val chipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chipBox.addView(row)
+        examples.forEach { phrase ->
+            if (row.childCount >= 2) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(8), 0, 0)
+                }
+                chipBox.addView(row)
+            }
+            row.addView(
+                chip(phrase) {
+                    selectTab(0)
+                    executeCommand(phrase)
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(8) }
+            )
+        }
+        examplesCard.addView(chipBox)
+        root.addView(examplesCard)
+        return ScrollView(this).apply { addView(root) }
+    }
 
-        return ScrollView(this).apply {
+    // ---- menu lateral: biblioteca de comandos -----------------------------------
+
+    private fun buildDrawer(): LinearLayout {
+        val drawer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(COLOR_BG)
-            addView(root)
+            setPadding(dp(18), dp(20), dp(14), dp(16))
+            elevation = dp(16).toFloat()
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val headerTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        headerTexts.addView(label("📚 Biblioteca de comandos", 20f, COLOR_TEXT, bold = true))
+        headerTexts.addView(label(
+            "${NexaCommandLibrary.totalCommands} comandos • toque para executar",
+            12f, COLOR_MUTED
+        ).apply { setPadding(0, dp(2), 0, 0) })
+        header.addView(
+            headerTexts,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        header.addView(
+            iconButton("✕", "Fechar biblioteca") { closeDrawer() },
+            LinearLayout.LayoutParams(dp(42), dp(42))
+        )
+        drawer.addView(header)
+
+        librarySearchInput = textField("Buscar comando…").apply {
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    renderLibrary(s?.toString().orEmpty())
+                }
+            })
+        }
+        drawer.addView(
+            librarySearchInput,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        )
+        drawer.addView(label(
+            "✅ funciona  •  🔐 precisa ligar algo  •  ⏳ planejado  •  ⛔ Android não deixa direto",
+            11f, COLOR_MUTED
+        ).apply { setPadding(0, dp(10), 0, dp(4)) })
+
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        libraryContainer = container
+        val scroll = ScrollView(this).apply { addView(container) }
+        drawer.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+        renderLibrary("")
+        return drawer
+    }
+
+    private fun openDrawer() {
+        val drawer = drawerPanel ?: return
+        drawerOpen = true
+        drawerScrim?.visibility = View.VISIBLE
+        drawer.visibility = View.VISIBLE
+        drawer.animate().translationX(0f).setDuration(220).start()
+        // Apps instalados entram na categoria Apps sem travar a UI.
+        if (installedAppsCache == null) {
+            Thread {
+                val apps = launcherApps()
+                runOnUiThread {
+                    installedAppsCache = apps
+                    if (drawerOpen) {
+                        renderLibrary(librarySearchInput?.text?.toString().orEmpty())
+                    }
+                }
+            }.start()
         }
     }
+
+    private fun closeDrawer() {
+        val drawer = drawerPanel ?: return
+        drawerOpen = false
+        drawerScrim?.visibility = View.GONE
+        drawer.animate()
+            .translationX(-drawer.width.toFloat())
+            .setDuration(200)
+            .withEndAction { if (!drawerOpen) drawer.visibility = View.GONE }
+            .start()
+    }
+
+    private fun libraryCommandRow(
+        command: NexaLibraryCommand,
+        contextLabel: String? = null
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(COLOR_SURFACE, 14)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            isClickable = command.phrase != null
+            if (command.phrase != null) {
+                setOnClickListener { runLibraryCommand(command) }
+            }
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(
+            label(command.title, 15f, COLOR_TEXT, bold = true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        titleRow.addView(label(command.status.badge, 15f, COLOR_TEXT))
+        row.addView(titleRow)
+        if (contextLabel != null) {
+            row.addView(label(contextLabel, 11f, COLOR_MUTED))
+        }
+        command.phrase?.let { phrase ->
+            row.addView(label(
+                if (command.template) "“$phrase…” (complete na barra)" else "“$phrase”",
+                13f, COLOR_ACCENT
+            ).apply { setPadding(0, dp(2), 0, 0) })
+        }
+        command.note?.let { note ->
+            row.addView(label(note, 12f, COLOR_MUTED).apply {
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+        return row.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+    }
+
+    private fun runLibraryCommand(command: NexaLibraryCommand) {
+        val phrase = command.phrase ?: return
+        closeDrawer()
+        selectTab(0)
+        if (command.template) {
+            // Modelo com lacuna: preenche a barra para completar.
+            typedInput.setText(phrase)
+            typedInput.setSelection(phrase.length)
+            typedInput.requestFocus()
+            val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            imm?.showSoftInput(typedInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        } else {
+            executeCommand(phrase)
+        }
+    }
+
+    private fun renderLibrary(query: String) {
+        val container = libraryContainer ?: return
+        container.removeAllViews()
+        if (query.isNotBlank()) {
+            val results = NexaCommandLibrary.search(query)
+            val appResults = (installedAppsCache ?: emptyList()).filter {
+                CommandParser.normalize(it.first)
+                    .contains(CommandParser.normalize(query))
+            }
+            if (results.isEmpty() && appResults.isEmpty()) {
+                container.addView(label(
+                    "Nenhum comando encontrado para “$query”.",
+                    14f, COLOR_MUTED
+                ).apply { setPadding(0, dp(16), 0, 0) })
+                return
+            }
+            results.forEach { (category, subcategory, command) ->
+                container.addView(
+                    libraryCommandRow(command, "$category › $subcategory")
+                )
+            }
+            appResults.take(30).forEach { (appLabel, _) ->
+                container.addView(
+                    libraryCommandRow(
+                        NexaLibraryCommand(
+                            "Abrir $appLabel", "abre o $appLabel",
+                            NexaCommandStatus.OK
+                        ),
+                        "Apps › Instalados"
+                    )
+                )
+            }
+            return
+        }
+
+        for (category in NexaCommandLibrary.categories) {
+            val expanded = category.title in expandedCategories
+            val count = category.subcategories.sumOf { it.commands.size } +
+                if (category.title == "Apps") (installedAppsCache?.size ?: 0) else 0
+            val header = label(
+                "${category.icon}  ${category.title}  ($count)   ${if (expanded) "▾" else "▸"}",
+                17f, COLOR_ACCENT, bold = true
+            ).apply {
+                setPadding(dp(2), dp(18), 0, dp(2))
+                setOnClickListener {
+                    if (expanded) expandedCategories.remove(category.title)
+                    else expandedCategories.add(category.title)
+                    renderLibrary("")
+                }
+            }
+            container.addView(header)
+            if (!expanded) continue
+            for (subcategory in category.subcategories) {
+                container.addView(label(subcategory.title, 13f, COLOR_MUTED, bold = true).apply {
+                    setPadding(dp(2), dp(12), 0, 0)
+                })
+                subcategory.commands.forEach { command ->
+                    container.addView(libraryCommandRow(command))
+                }
+            }
+            if (category.title == "Apps") {
+                container.addView(label("Instalados", 13f, COLOR_MUTED, bold = true).apply {
+                    setPadding(dp(2), dp(12), 0, 0)
+                })
+                val apps = installedAppsCache
+                if (apps == null) {
+                    container.addView(label("Carregando aplicativos…", 13f, COLOR_MUTED).apply {
+                        setPadding(0, dp(8), 0, 0)
+                    })
+                } else if (apps.isEmpty()) {
+                    container.addView(label(
+                        "Não consegui listar os aplicativos instalados.",
+                        13f, COLOR_MUTED
+                    ).apply { setPadding(0, dp(8), 0, 0) })
+                } else {
+                    apps.forEach { (appLabel, _) ->
+                        container.addView(
+                            libraryCommandRow(
+                                NexaLibraryCommand(
+                                    "Abrir $appLabel", "abre o $appLabel",
+                                    NexaCommandStatus.OK
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
 
     // ========================================================================
     // Voz: ouvir (SpeechRecognizer) e falar (TTS)
@@ -621,7 +1264,7 @@ open class MainActivity : AppCompatActivity() {
     /** Gancho de UI: tela completa troca o botão grande; faixa pulsa. */
     protected open fun renderListeningState(isListening: Boolean) {
         if (!::micButton.isInitialized) return
-        micButton.text = if (isListening) "👂\nOuvindo…" else "🎤\nFalar"
+        micButton.text = if (isListening) "👂\nOUVINDO…" else "🎤\nFALAR"
         (micButton.background as? GradientDrawable)?.setColor(
             if (isListening) COLOR_LISTENING else COLOR_ACCENT
         )
@@ -871,7 +1514,7 @@ open class MainActivity : AppCompatActivity() {
                 helpText(),
                 speakText = "Eu controlo a TV e o celular: lanterna, volume, brilho, bateria, " +
                     "aplicativos, contatos, alarme, timer, mídia, mapas e pesquisas. " +
-                    "A lista completa está na tela."
+                    "A lista completa está na biblioteca de comandos, no menu lateral."
             )
             is NexaCommand.Unknown -> {
                 registerUnknown(command.original.ifBlank { raw })
@@ -1539,10 +2182,10 @@ open class MainActivity : AppCompatActivity() {
         val accessibilityOn = NexaAccessibilityService.isEnabled(this)
         val notificationsOn = NexaNotificationService.isEnabled(this)
         accessibilityStatusView.text =
-            "Acessibilidade: " + if (accessibilityOn) "✅ ligada" else "⚪ desligada"
+            if (accessibilityOn) "✅ Ligada" else "⚪ Desligada"
         accessibilityStatusView.setTextColor(if (accessibilityOn) COLOR_ACCENT else COLOR_MUTED)
         notificationStatusView.text =
-            "Acesso a notificações: " + if (notificationsOn) "✅ ligado" else "⚪ desligado"
+            if (notificationsOn) "✅ Ligado" else "⚪ Desligado"
         notificationStatusView.setTextColor(if (notificationsOn) COLOR_ACCENT else COLOR_MUTED)
         if (::wakeDiagnosticView.isInitialized) {
             wakeDiagnosticView.text = NexaAccessibilityService.diagnosticText(this)
@@ -2258,10 +2901,10 @@ open class MainActivity : AppCompatActivity() {
             respond(
                 if (stripMode) {
                     "Você ainda não pareou uma TV. Abra o Nexa e pareie na " +
-                        "seção “TV Philips / Android TV” primeiro."
+                        "aba TV primeiro."
                 } else {
-                    "Você ainda não pareou uma TV. Na seção “TV Philips / Android TV” " +
-                        "aqui da tela, toque em “Buscar TVs na rede” e pareie a sua TV primeiro."
+                    "Você ainda não pareou uma TV. Na aba TV, aqui embaixo, " +
+                        "toque em “Buscar TVs na rede” e pareie a sua TV primeiro."
                 }
             )
             return

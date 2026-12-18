@@ -6,12 +6,20 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v4 — faixa inferior, acessibilidade e notificações)
+## Estado (v5 — home limpa, abas e biblioteca de comandos)
 
-- ✅ Tela única com botão grande de microfone (reconhecimento de voz
-  pt-BR do Android), campo para digitar comando, histórico dos últimos
-  20 comandos e lista persistida de **frases não entendidas** (para
-  ensinar o Nexa depois; dá para limpar na tela).
+- ✅ **Home limpa**: só o botão grande **FALAR**, barra de digitar
+  comando estilo chat (campo + microfone + enviar) e atalhos de comando
+  tocáveis acima da barra de navegação inferior. O resto saiu da home:
+  **TV**, **Acessibilidade** (estado, botões de ligar e diagnóstico
+  recolhível) e **Histórico** (histórico, frases não entendidas e
+  exemplos) são abas próprias na barra inferior. Engrenagem no topo
+  abre a aba Acessibilidade; sino lê as notificações.
+- ✅ **Biblioteca de comandos** no menu lateral esquerdo (☰): Android
+  (todas as subcategorias do catálogo), TV, YouTube, WhatsApp,
+  Navegador e Apps (com os aplicativos instalados, dinâmicos). Cada
+  comando mostra frase de exemplo e selo ✅/🔐/⏳/⛔; tocar executa
+  (modelo com lacuna preenche a barra de digitar). Busca no topo.
 - ✅ **Faixa inferior**: botão flutuante de acessibilidade, segurar
   volume, widget e tile abrem só uma faixa fina na parte inferior da
   tela, por cima do aplicativo atual — ouve, mostra o que entendeu e a
@@ -57,6 +65,7 @@ Arquivos na raiz do repositório:
 | `MainActivity.kt` | Tela completa + motor compartilhado: voz, executor de comandos, TV |
 | `NexaStripActivity.kt` | Faixa inferior que flutua sobre o app atual ao acordar externo |
 | `CommandParser.kt` | Interpreta a frase em pt-BR e vira um comando |
+| `NexaCommandLibrary.kt` | Catálogo da biblioteca de comandos (menu lateral) |
 | `TvProtocol.kt` / `TvClient.kt` | Protocolo e cliente da TV (reaproveitados do Teclado Barra Pro) |
 | `NexaWidget.kt` | Widget + tile de Configurações rápidas |
 | `NexaAccessibilityService.kt` | Acessibilidade opcional: segurar volume + ações globais |
