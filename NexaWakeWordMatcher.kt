@@ -7,7 +7,7 @@ package com.nexus.nexa
  */
 object NexaWakeWordMatcher {
     private val wakePrefix = Regex(
-        """^(?:(?:ei|hey|ok|oi)\\s+)?nexa\\b[\\s,:;.!?\\-]*""",
+        """^(?:(?:ei|hey|ok|oi)\s+)?nexa\b[\s,:;.!?\-]*""",
         RegexOption.IGNORE_CASE
     )
 
