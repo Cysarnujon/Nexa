@@ -29,6 +29,20 @@ package com.nexus.nexa
  * - Nomes (app/contato), consultas de busca e rótulos voltam normalizados:
  *   minúsculas e sem acento (ver [CommandParser.normalize]), prontos para
  *   casar com nomes de apps/contatos também normalizados.
+ * - Perguntas gerais: calculadora e conversão de unidades já voltam
+ *   calculadas ([NexaCommand.Calculator]/[NexaCommand.UnitConversion], via
+ *   [NexaQuestions], lógica pura). Clima/câmbio/notícias/tradução voltam
+ *   como [NexaCommand.GeneralQuestion] para o executor buscar em fonte
+ *   gratuita sem chave — o parser não inventa taxa nem previsão.
+ * - "que horas são" continua [NexaCommand.WhatTime]; "tempo" sozinho é
+ *   ambíguo (clima x duração) e continua Unknown — clima exige contexto
+ *   ("como está o tempo", "tempo hoje", "vai chover", "previsão do tempo").
+ * - Frase livre: depois de TODOS os parsers estritos, um fallback por
+ *   palavras-chave (alvo + ação, sem negação e sem pergunta) resgata
+ *   variações como "o som da tv está baixo, aumenta". Ele nunca transforma
+ *   alvo ambíguo em ação: "apaga a luz" continua Unknown (sem casa
+ *   inteligente; lanterna exige a palavra "lanterna") e app desconhecido
+ *   "na tv" continua Unknown.
  */
 sealed class NexaCommand {
     data class TvPower(val turnOn: Boolean?) : NexaCommand() // null = alternar
@@ -111,6 +125,22 @@ sealed class NexaCommand {
     data class ConfirmPending(val confirmed: Boolean) : NexaCommand()
     // Referências de contexto: again|more|less|turn_on_it|turn_off_it
     data class ContextRef(val action: String) : NexaCommand()
+    // Perguntas gerais. Calculadora/conversão já vêm calculadas (lógica
+    // pura em NexaQuestions); result null = conta impossível (ex.: ÷0),
+    // para o executor responder o erro em vez de "não entendi".
+    data class Calculator(val expression: String, val result: Double?) : NexaCommand()
+    // from/to são códigos canônicos de NexaQuestions ("km", "mi", "celsius",
+    // "h"...); result sempre presente (conversão inválida vira Unknown).
+    data class UnitConversion(
+        val value: Double, val from: String, val to: String, val result: Double
+    ) : NexaCommand()
+    // Clima/câmbio/notícias/tradução: o executor busca em fonte gratuita
+    // sem chave. kind: "weather" | "currency" | "news" | "translate"
+    // (constantes NexaQuestions.KIND_*). query normalizada por kind:
+    // weather = quando/onde ("hoje", "amanha", "em curitiba");
+    // currency = moeda ("dolar") ou conversão ("10 dolares para reais");
+    // news = tema ou "hoje"; translate = "termo|idioma" ("bom dia|ingles").
+    data class GeneralQuestion(val kind: String, val query: String) : NexaCommand()
     object WhatTime : NexaCommand()
     object WhatDate : NexaCommand()
     object WhatDay : NexaCommand()
@@ -138,8 +168,19 @@ object CommandParser {
     fun parse(raw: String): NexaCommand {
         val text = stripAffixes(normalize(raw))
         if (text.isEmpty()) return NexaCommand.Unknown(raw)
+        parseStrict(text, raw)?.let { return it }
+        // Frase livre só resgata o que os parsers estritos recusaram.
+        parseFreePhrase(text, raw)?.let { return it }
+        return NexaCommand.Unknown(raw)
+    }
 
+    /** Cadeia estrita (frases conhecidas). Null = ninguém reconheceu. */
+    private fun parseStrict(text: String, raw: String): NexaCommand? {
         parseInfo(text)?.let { return it }
+        // Perguntas ancoradas no início da frase ("como está o clima",
+        // "quanto é 2+2", "converte 10 km..."): não roubam memória/busca/
+        // música, que têm gatilhos próprios no início.
+        parseQuestions(text, raw)?.let { return it }
         parseMemoryAndLearning(text)?.let { return it }
         parseVoiceControl(text)?.let { return it }
         parseAppsExtra(text, raw)?.let { return it }
@@ -154,7 +195,7 @@ object CommandParser {
         parseTv(text, raw)?.let { return it }
         parseOpenApp(text, raw)?.let { return it }
         parseCall(text, raw)?.let { return it }
-        return NexaCommand.Unknown(raw)
+        return null
     }
 
     // ------------------------------------------------------------------ base
@@ -171,18 +212,33 @@ object CommandParser {
     /** Remove prefixos ("nexa", "por favor", "você pode", "quero que você"...) e sufixos equivalentes. */
     private fun stripAffixes(input: String): String {
         var text = input
+        // Do mais longo para o mais curto: "quero saber" antes de "quero".
         val prefixes = listOf(
-            "eu quero que voce", "quero que voce", "voce pode", "voce consegue",
+            "eu gostaria de saber", "gostaria de saber", "eu queria saber",
+            "queria saber", "quero saber", "eu quero que voce", "quero que voce",
+            "eu gostaria de", "gostaria de", "eu queria", "queria", "eu quero",
+            "voce poderia", "voce pode", "voce consegue", "poderia",
+            "da pra", "da para", "me diz", "me fala", "me conta",
             "por favor", "por gentileza", "ei nexa", "oi nexa", "ola nexa",
-            "nexa", "pode", "consegue", "quero"
+            "bom dia", "boa tarde", "boa noite",
+            "nexa", "pode", "consegue", "quero", "entao", "olha", "escuta"
         )
-        val suffixes = listOf(" por favor", " por gentileza", " para mim", " pra mim", " nexa")
+        val suffixes = listOf(
+            " por favor", " por gentileza", " para mim", " pra mim", " nexa",
+            " ai", " viu", " beleza"
+        )
         var changed = true
         while (changed && text.isNotEmpty()) {
             changed = false
             for (p in prefixes) {
                 if (text == p) { text = ""; changed = true; break }
-                if (text.startsWith("$p ")) { text = text.removePrefix("$p "); changed = true; break }
+                if (text.startsWith("$p ")) {
+                    val rest = text.removePrefix("$p ")
+                    // "pode enviar"/"pode falar" são comandos inteiros
+                    // (confirmar / voltar a falar), não cortesia.
+                    if (p == "pode" && rest in setOf("enviar", "mandar", "falar")) continue
+                    text = rest; changed = true; break
+                }
             }
             if (changed) continue
             for (s in suffixes) {
@@ -541,6 +597,9 @@ object CommandParser {
     }
 
     private fun parseMusic(text: String): NexaCommand? {
+        // Música na TV é app da TV, não arquivo do aparelho.
+        val tokens = text.split(' ')
+        if ("tv" in tokens || "televisao" in tokens) return null
         if (text in setOf(
                 "minhas musicas", "mostra minhas musicas", "lista minhas musicas",
                 "quais musicas eu tenho", "quais sao minhas musicas", "musicas do aparelho",
@@ -550,9 +609,25 @@ object CommandParser {
         if (text in setOf(
                 "toca musica", "tocar musica", "reproduz musica", "reproduzir musica",
                 "toca minhas musicas", "tocar minhas musicas", "toca uma musica",
-                "poe uma musica", "coloca uma musica", "toca ai uma musica"
+                "poe uma musica", "coloca uma musica", "toca ai uma musica",
+                "coloca uma musica pra tocar", "poe uma musica pra tocar",
+                "coloca musica pra tocar", "poe musica pra tocar",
+                "ouvir musica", "ouvir uma musica", "escutar musica",
+                "escutar uma musica"
             )
         ) return NexaCommand.PlayMusic(null)
+        // "coloca/poe <artista> pra tocar", "ouvir <artista>".
+        Regex("""^(coloca|poe|ouvir|escutar) (.+?) pra tocar$""").matchEntire(text)?.let {
+            val query = it.groupValues[2].trim()
+                .removePrefix("uma musica de ").removePrefix("musica de ")
+                .removePrefix("musicas de ").removePrefix("uma musica do ")
+                .removePrefix("musica do ").removePrefix("musica da ")
+                .removePrefix("musicas do ").removePrefix("musicas da ")
+            if (query.isNotBlank() && query !in setOf("uma musica", "musica", "netflix", "youtube")) {
+                return NexaCommand.PlayMusic(query)
+            }
+            if (query in setOf("uma musica", "musica")) return NexaCommand.PlayMusic(null)
+        }
         // "toca <nome/artista>", "reproduz <nome>", "poe <nome> pra tocar"
         for (prefix in listOf("toca ", "tocar ", "reproduz ", "reproduzir ", "poe pra tocar ", "coloca pra tocar ")) {
             if (text.startsWith(prefix)) {
@@ -586,6 +661,356 @@ object CommandParser {
         }
     }
 
+    // ------------------------------------------- perguntas gerais / frase livre
+
+    private val LANGUAGES = setOf(
+        "ingles", "espanhol", "frances", "alemao", "italiano", "portugues",
+        "japones", "chines", "coreano", "russo", "arabe", "hindi", "holandes",
+        "sueco", "noruegues", "dinamarques", "polones", "turco", "grego",
+        "hebraico", "tailandes", "vietnamita", "indonesio", "ucraniano",
+        "tcheco", "hungaro", "romeno", "finlandes"
+    )
+
+    /** Moeda falada (singular/plural) -> singular normalizado. */
+    private val CURRENCIES = mapOf(
+        "dolar" to "dolar", "dolares" to "dolar",
+        "euro" to "euro", "euros" to "euro",
+        "libra" to "libra", "libras" to "libra",
+        "iene" to "iene", "ienes" to "iene",
+        "peso" to "peso", "pesos" to "peso",
+        "real" to "real", "reais" to "real",
+        "bitcoin" to "bitcoin", "bitcoins" to "bitcoin",
+        "ethereum" to "ethereum", "franco" to "franco", "francos" to "franco",
+        "yuan" to "yuan", "rublo" to "rublo", "rublos" to "rublo",
+        "coroa" to "coroa", "coroas" to "coroa"
+    )
+
+    /**
+     * Perguntas ancoradas no início: tradução, clima, notícias, câmbio,
+     * conversão de unidade e calculadora (nesta ordem — "quanto é 10
+     * dólares em reais" é câmbio, "quanto é 1 hora em minutos" é
+     * conversão, só o resto é conta). Null deixa a cadeia estrita seguir:
+     * "quanto tem de bateria" e "quanto é a bateria" continuam bateria.
+     */
+    private fun parseQuestions(text: String, raw: String): NexaCommand? {
+        // Tradução: query "termo|idioma". Idioma fora da lista não casa
+        // ("como se diz X em casa" continua Unknown, não inventa idioma).
+        val translatePatterns = listOf(
+            Regex("""^como se (?:diz|fala) (.+) em ([a-z]+)$"""),
+            Regex("""^(?:traduz|traduza|traduzir) (.+) (?:para|pra|em) (?:o |a )?([a-z]+)$"""),
+            Regex("""^o que significa (.+) em ([a-z]+)$"""),
+            Regex("""^como e (.+) em ([a-z]+)$""")
+        )
+        for (pattern in translatePatterns) {
+            val match = pattern.matchEntire(text) ?: continue
+            val term = match.groupValues[1].trim()
+            val language = match.groupValues[2]
+            if (term.isNotEmpty() && language in LANGUAGES) {
+                return NexaCommand.GeneralQuestion(
+                    NexaQuestions.KIND_TRANSLATE, "$term|$language"
+                )
+            }
+        }
+
+        // Clima. "tempo" sozinho não entra; "quanto tempo falta" também não.
+        parseWeather(text)?.let { return it }
+
+        // Notícias.
+        if (Regex(
+                """^(?:quais sao as|quais as|quais|ultimas|as ultimas|as|mostra as)? ?""" +
+                    """(?:noticias|manchetes)(?: (?:de hoje|do dia|de agora|agora|hoje))?$"""
+            ).matches(text)
+        ) return NexaCommand.GeneralQuestion(NexaQuestions.KIND_NEWS, "hoje")
+        Regex("""^(?:noticias|manchetes) (?:sobre|de|do|da) (.+)$""")
+            .matchEntire(text)?.let {
+                return NexaCommand.GeneralQuestion(
+                    NexaQuestions.KIND_NEWS, it.groupValues[1].trim()
+                )
+            }
+        Regex("""^o que aconteceu (hoje|agora|ontem|no mundo|no brasil)$""")
+            .matchEntire(text)?.let {
+                return NexaCommand.GeneralQuestion(
+                    NexaQuestions.KIND_NEWS, it.groupValues[1]
+                )
+            }
+
+        // Câmbio (executor busca a taxa; aqui só classifica).
+        val currencyAlt = CURRENCIES.keys.sortedByDescending { it.length }
+            .joinToString("|")
+        Regex(
+            """^(?:converte|converter|transforma|quanto e|quanto da|quanto vale)? ?""" +
+                """([0-9]+|um|uma|dois|duas|tres|quatro|cinco|dez|vinte|cem|mil) """ +
+                """($currencyAlt) (?:para|pra|em) ($currencyAlt)$"""
+        ).matchEntire(text)?.let {
+            val query = "${it.groupValues[1]} ${it.groupValues[2]} " +
+                "para ${it.groupValues[3]}"
+            return NexaCommand.GeneralQuestion(NexaQuestions.KIND_CURRENCY, query)
+        }
+        val quotePatterns = listOf(
+            Regex("""^quanto (?:vale|esta|custa|e) (?:um |uma |o |a )?($currencyAlt)(?: hoje| agora)?$"""),
+            Regex("""^(?:cotacao|preco|valor) (?:do|da|de) ($currencyAlt)(?: hoje| agora)?$"""),
+            Regex("""^como esta (?:o |a )?($currencyAlt)(?: hoje| agora)?$"""),
+            Regex("""^($currencyAlt) (?:hoje|agora)$""")
+        )
+        for (pattern in quotePatterns) {
+            val match = pattern.matchEntire(text) ?: continue
+            val currency = CURRENCIES[match.groupValues[1]] ?: continue
+            return NexaCommand.GeneralQuestion(NexaQuestions.KIND_CURRENCY, currency)
+        }
+
+        // Conversão de unidade. Texto normalizado perde a vírgula decimal
+        // ("2,5 km" vira "2 5 km"), por isso tenta também o cru.
+        NexaQuestions.parseConversion(text)?.let { return it }
+        NexaQuestions.parseConversion(raw)?.let { return it }
+
+        // Calculadora. A expressão sai do texto cru dobrado (sem acento,
+        // mas com %, parênteses e vírgula decimal preservados).
+        val folded = foldedRaw(raw)
+        val trigger = Regex(
+            """^(quanto e|quanto da|quanto fica|quanto sao|calcula|calcule|calcular|""" +
+                """me calcula|faz a conta de|faz conta de|faz a conta|""" +
+                """qual e o resultado de|resultado de)[: ]+(.+)$"""
+        ).matchEntire(folded)
+        if (trigger != null) {
+            val expression = trigger.groupValues[2].trim()
+                .removeSuffix(" igual a quanto").removeSuffix(" da quanto")
+                .trim().trimEnd('?', '!', '.')
+            if (expression.isNotEmpty()) {
+                val result = NexaQuestions.calculate(expression)
+                val explicitCalc = trigger.groupValues[1] in setOf(
+                    "calcula", "calcule", "calcular", "me calcula",
+                    "faz a conta de", "faz conta de", "faz a conta"
+                )
+                if (result != null || explicitCalc ||
+                    NexaQuestions.looksLikeMath(expression)
+                ) {
+                    return NexaCommand.Calculator(expression, result)
+                }
+            }
+            // "quanto é a bateria/o volume": não é conta, segue a cadeia.
+            return null
+        }
+        // Expressão solta ("2 mais 2", "15% de 200", "raiz de 144"): só se a
+        // frase inteira for vocabulário matemático.
+        if (NexaQuestions.isMathPhrase(folded)) {
+            return NexaCommand.Calculator(folded, NexaQuestions.calculate(folded))
+        }
+        return null
+    }
+
+    /** Clima com contexto; query = quando/onde ("hoje" por padrão). */
+    private fun parseWeather(text: String): NexaCommand? {
+        // "quero saber se vai chover" -> stripAffixes -> "se vai chover".
+        val t = text.removePrefix("se ")
+        fun question(rest: String?): NexaCommand? {
+            val cleaned = (rest ?: "").trim()
+                .removePrefix("de ").removePrefix("para ").removePrefix("pra ")
+                .trim()
+            // "como está o tempo de duração/falta": não é clima.
+            if (cleaned.startsWith("duracao") || cleaned.startsWith("falta")) return null
+            return NexaCommand.GeneralQuestion(
+                NexaQuestions.KIND_WEATHER, cleaned.ifEmpty { "hoje" }
+            )
+        }
+        val patterns = listOf(
+            Regex("""^(?:vai|ira) (?:chover|nevar)(?: (.+))?$"""),
+            Regex("""^(?:esta|ta) (?:chovendo|nevando|fazendo sol|fazendo calor|fazendo frio)(?: (.+))?$"""),
+            Regex("""^(?:como esta|como ta|qual e|qual) (?:o |a )?(?:clima|tempo|temperatura)(?: (.+))?$"""),
+            Regex("""^previsao (?:do tempo|do clima|de tempo|de clima)(?: (.+))?$"""),
+            Regex("""^(?:vai fazer|faz) (?:sol|calor|frio)(?: (.+))?$"""),
+            Regex("""^que tempo (?:faz|esta fazendo)(?: (.+))?$"""),
+            Regex("""^(?:o )?clima(?: (em .+|de .+|para .+))?$""")
+        )
+        for (pattern in patterns) {
+            val match = pattern.matchEntire(t) ?: continue
+            return question(match.groupValues.getOrNull(1))
+        }
+        // "tempo hoje/amanhã/agora", "clima de amanhã em Curitiba".
+        Regex("""^(?:clima|tempo|temperatura) (hoje|amanha|agora|de hoje|de amanha)(?: (.+))?$""")
+            .matchEntire(t)?.let {
+                val whenPart = it.groupValues[1].removePrefix("de ")
+                val rest = it.groupValues.getOrNull(2)?.trim().orEmpty()
+                return question(if (rest.isEmpty()) whenPart else "$whenPart $rest")
+            }
+        return null
+    }
+
+    /**
+     * Texto cru dobrado para extrair a expressão da calculadora: minúsculas
+     * sem acento e sem cortesia nas pontas, mas preservando %, parênteses,
+     * operadores e vírgula decimal (que [normalize] apagaria).
+     */
+    private fun foldedRaw(raw: String): String {
+        var text = NexaQuestions.fold(raw).trim()
+        val lead = Regex(
+            """^(ei nexa|oi nexa|ola nexa|nexa|por favor|por gentileza|""" +
+                """eu gostaria de saber|gostaria de saber|eu queria saber|""" +
+                """queria saber|quero saber|voce pode|voce consegue|""" +
+                """voce poderia|quero que voce|eu gostaria de|gostaria de|""" +
+                """eu queria|queria|eu quero|quero|me diz|me fala|me conta|""" +
+                """pode|consegue|da pra|da para|entao|olha|escuta|ai)[ ,:]+"""
+        )
+        while (true) {
+            val stripped = text.replaceFirst(lead, "")
+            if (stripped == text) break
+            text = stripped.trim()
+        }
+        text = text.trimEnd('?', '!', '.', ' ')
+        for (suffix in listOf(" por favor", " por gentileza")) {
+            if (text.endsWith(suffix)) text = text.removeSuffix(suffix).trim()
+        }
+        return text.trimEnd('?', '!', '.', ' ')
+    }
+
+    /**
+     * Fallback de frase livre: só roda quando a cadeia estrita recusou.
+     * Confiança alta por construção — cada regra exige ALVO + AÇÃO juntos,
+     * frase negada ("não liga a tv") e pergunta ("como ligo a tv?") nunca
+     * viram ação, e alvo ambíguo continua Unknown ("apaga a luz" sem
+     * "lanterna", app desconhecido "na tv", "liga" sozinho).
+     */
+    private fun parseFreePhrase(text: String, raw: String): NexaCommand? {
+        val tokens = text.split(' ')
+        if (tokens.any { it in setOf("nao", "nunca", "jamais") }) return null
+        if (tokens[0] in setOf("como", "qual", "quando", "onde", "porque", "sera") ||
+            text.startsWith("o que ")
+        ) return null
+
+        // Filler no início: "me abre o whatsapp", "ai, pausa",
+        // "então aumenta o volume" — tenta a cadeia estrita sem ele.
+        if (tokens.size > 1 && tokens[0] in setOf("me", "ai", "entao", "olha", "escuta")) {
+            val retry = parseStrict(tokens.drop(1).joinToString(" "), raw)
+            if (retry != null && retry !is NexaCommand.Unknown) return retry
+        }
+
+        val hasTv = "tv" in tokens || "televisao" in tokens
+        val tvApp = when {
+            "netflix" in tokens -> "netflix"
+            "youtube" in tokens -> "youtube"
+            "prime" in tokens || "amazon" in tokens -> "prime"
+            else -> null
+        }
+
+        // Pausa/play com alvo de mídia explícito ("pausa a netflix na tv").
+        val mediaTarget = hasTv || tvApp != null ||
+            tokens.any { it in setOf("video", "filme", "reproducao") }
+        if (mediaTarget && tokens.any { it in setOf("pausa", "pausar", "pause") }) {
+            return NexaCommand.TvPause
+        }
+        if (mediaTarget &&
+            tokens.any { it in setOf("continua", "continuar", "retoma", "play") }
+        ) return NexaCommand.TvPlay
+
+        // App conhecido na TV com verbo de assistir/abrir:
+        // "quero assistir netflix na tv" (estrito), "me mostra a netflix
+        // na televisão", "entra na netflix na tv". App desconhecido na TV
+        // não abre no celular: continua Unknown.
+        if (hasTv && tvApp != null && tokens.any {
+                it in setOf(
+                    "assistir", "assiste", "ver", "abre", "abrir", "coloca",
+                    "poe", "toca", "inicia", "mostra", "entra", "quero"
+                )
+            }
+        ) return NexaCommand.TvOpenApp(tvApp)
+
+        // Volume da TV: direção explícita + alvo (volume/som/tv). "Som"
+        // vira volume aqui porque há direção e nenhum qualificador de
+        // celular (esse caso a cadeia estrita já resolveu). Um passo só,
+        // salvo número explícito ("aumenta o som da tv em 5"): fallback
+        // não adivinha quantidade de "um pouco"/"muito".
+        val volumeTarget = hasTv || "volume" in tokens || "som" in tokens
+        val phoneTarget = tokens.any { it in setOf("celular", "telefone", "midia", "toque") }
+        if (volumeTarget && !phoneTarget) {
+            val up = tokens.any { it in setOf("aumenta", "aumentar", "sobe", "subir") } ||
+                text.contains("mais alto") || text.contains("mais alta")
+            val down = tokens.any {
+                it in setOf("diminui", "diminuir", "abaixa", "abaixar", "baixa", "baixar")
+            } || text.contains("mais baixo") || text.contains("mais baixa")
+            if (up xor down) {
+                val explicit = Regex("""\b(?:em|de) (\d+)\b""").find(text)
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                val steps = (explicit ?: 1).coerceIn(1, 100)
+                return if (up) NexaCommand.TvVolumeUp(steps)
+                else NexaCommand.TvVolumeDown(steps)
+            }
+            if (up && down) return null // direção contraditória: não chuta
+        }
+
+        // Liga/desliga a TV com verbo fora do início ("a tv pode desligar").
+        // Outro alvo na frase (luz/lanterna/celular) veta a regra.
+        if (hasTv && !tokens.any { it in setOf("luz", "lanterna", "celular") }) {
+            val turnOff = tokens.any {
+                it in setOf("desliga", "desligar", "desligue", "apaga", "apagar")
+            }
+            val turnOn = tokens.any {
+                it in setOf("liga", "ligar", "ligue", "acende", "acender")
+            }
+            if (turnOff xor turnOn) return NexaCommand.TvPower(turnOn)
+            if (turnOff && turnOn) return null
+        }
+
+        // Canal com palavras extras ("troca pro próximo canal por favor"
+        // já é estrito; aqui: "me põe no canal seguinte").
+        if ("canal" in tokens || "canais" in tokens) {
+            if (tokens.any { it in setOf("proximo", "seguinte") }) {
+                return NexaCommand.TvChannelUp(1)
+            }
+            if (tokens.any { it in setOf("anterior", "passado") }) {
+                return NexaCommand.TvChannelDown(1)
+            }
+        }
+
+        // Lanterna exige a palavra "lanterna": "apaga a luz da lanterna"
+        // desliga a lanterna, mas "apaga a luz" sozinho continua Unknown.
+        if ("lanterna" in tokens && !hasTv) {
+            return when {
+                tokens.any { it in setOf("apaga", "apagar", "desliga", "desligar") } ->
+                    NexaCommand.Flashlight(false)
+                tokens.any { it in setOf("acende", "acender", "liga", "ligar") } ->
+                    NexaCommand.Flashlight(true)
+                else -> null
+            }
+        }
+
+        // Música com palavras extras: "quero ouvir uma música",
+        // "coloca música do Legião pra tocar". Na TV não é arquivo local.
+        if (!hasTv && tvApp == null &&
+            tokens.any { it in setOf("musica", "musicas") } &&
+            tokens.any {
+                it in setOf("toca", "tocar", "coloca", "poe", "reproduz",
+                    "ouvir", "escutar", "quero")
+            }
+        ) {
+            val query = Regex("""musicas? (?:de|do|da) (.+)$""")
+                .find(text)?.groupValues?.get(1)
+                ?.removeSuffix(" pra tocar")?.trim()
+            return NexaCommand.PlayMusic(query?.ifEmpty { null })
+        }
+
+        // Bateria com palavras extras ("me mostra quanto tem de bateria"
+        // já é estrito; aqui: "dá uma olhada na bateria pra mim").
+        if ("bateria" in tokens && tokens.any {
+                it in setOf("quanto", "nivel", "mostra", "mostrar", "como",
+                    "ver", "carga", "olhada", "confere", "checa")
+            }
+        ) return NexaCommand.BatteryInfo
+
+        // Abrir app com verbo alternativo: "entra no whatsapp".
+        Regex("""^(?:entra|entrar) (?:no|na|em) (.+)$""").matchEntire(text)?.let {
+            val name = stripLeadingWords(
+                it.groupValues[1].split(' '), setOf("o", "a", "os", "as")
+            )
+            val blocked = setOf(
+                "tv", "televisao", "luz", "lanterna", "volume", "canal",
+                "porta", "janela", "modo"
+            )
+            if (name.isNotEmpty() && name.size <= 3 && name[0] !in blocked) {
+                return NexaCommand.OpenApp(name.joinToString(" "))
+            }
+        }
+        return null
+    }
+
     // ------------------------------------------------------- hora/data/ajuda
 
     private fun parseInfo(text: String): NexaCommand? {
@@ -604,7 +1029,8 @@ object CommandParser {
         }
         val timePhrases = listOf(
             "que horas sao", "que horas e", "que hora e", "qual a hora", "qual e a hora",
-            "me diz as horas", "me fala as horas", "me diz que horas", "horas"
+            "me diz as horas", "me fala as horas", "me diz que horas", "que horas",
+            "as horas", "horas"
         )
         if (timePhrases.any { text == it || text.startsWith("$it ") }) return NexaCommand.WhatTime
         val datePhrases = listOf(
@@ -1211,7 +1637,8 @@ object CommandParser {
 
         // Pausa/play (sozinhos = TV).
         val mediaRest = setOf(
-            "", "a tv", "na tv", "o video", "o filme", "a reproducao", "isso", "a musica"
+            "", "a tv", "na tv", "a televisao", "na televisao", "o video",
+            "o filme", "a reproducao", "isso", "a musica", "ai", "agora"
         )
         Regex("""^(pausa|pausar|pause)( .*)?$""").matchEntire(text)?.let {
             if ((it.groupValues[2].trim()) in mediaRest) return NexaCommand.TvPause
@@ -1290,6 +1717,10 @@ object CommandParser {
         val match = Regex("""^(abre|abrir|abra|inicia|iniciar|inicie|executa|executar) (.+)$""")
             .matchEntire(text) ?: return null
         var name = match.groupValues[2].split(' ')
+        // "abre o whatsapp agora/ai" -> whatsapp
+        while (name.size > 1 && name.last() in setOf("agora", "ai")) {
+            name = name.dropLast(1)
+        }
         // "abre o whatsapp no celular" -> whatsapp
         val suffixes = listOf(
             listOf("no", "meu", "celular"), listOf("no", "celular"),

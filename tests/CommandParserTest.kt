@@ -772,4 +772,104 @@ class CommandParserTest {
             NexaActionHttp.cleanResponseText("a".repeat(500)).length <= 281
         )
     }
+
+    // ------------------------------------------------- palavra de ativação
+
+    @Test
+    fun palavraChaveExtraiComando() {
+        assertEquals("", NexaWakeWordMatcher.extractCommand("Nexa"))
+        assertEquals("", NexaWakeWordMatcher.extractCommand("ei Nexa"))
+        assertEquals("liga a tv", NexaWakeWordMatcher.extractCommand("Nexa, liga a TV"))
+        assertEquals(
+            "aumenta o volume",
+            NexaWakeWordMatcher.extractCommand("ok Nexa aumenta o volume")
+        )
+        assertEquals(null, NexaWakeWordMatcher.extractCommand("liga a tv"))
+        assertEquals(null, NexaWakeWordMatcher.extractCommand("nessa casa"))
+        assertTrue(NexaWakeWordMatcher.isWakeOnly("oi Nexa"))
+    }
+
+    // ------------------------------------------------- automações/condições
+
+    @Test
+    fun condicoesEVariaveis() {
+        val ctx = NexaAutomationContext(
+            batteryPercent = 80, weekday = Calendar.MONDAY,
+            hour = 10, minute = 30, wifiSsid = "Casa", charging = true
+        )
+        assertTrue(NexaConditions.evaluate("dia de semana e entre 8 e 18", ctx))
+        assertTrue(NexaConditions.evaluate("bateria acima de 50 e wifi Casa", ctx))
+        assertTrue(!NexaConditions.evaluate("fim de semana", ctx))
+        assertTrue(!NexaConditions.evaluate("bateria abaixo de 20", ctx))
+        assertTrue(NexaConditions.validate("condicao inventada xyz") != null)
+        assertEquals(null, NexaConditions.validate("depois das 22"))
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 18, 14, 30, 0)
+        }
+        assertEquals(
+            "14:30 80% resposta anterior",
+            NexaVariables.expandNow(
+                "{hora} {bateria} {resposta}", cal, 80, "resposta anterior"
+            )
+        )
+        val automation = NexaAutomation(
+            id = "a1", name = "Cheguei", triggerType = "wifi",
+            triggerValue = "Casa", conditionText = "dia de semana",
+            targetName = "modo cinema", enabled = true
+        )
+        assertEquals(
+            listOf(automation),
+            NexaAutomationCodec.decode(NexaAutomationCodec.encode(listOf(automation)))
+        )
+        assertTrue(NexaAutomations.shouldFire(automation, "wifi", "Casa", ctx))
+        assertTrue(!NexaAutomations.shouldFire(automation, "wifi", "Trabalho", ctx))
+    }
+
+    @Test
+    fun sugestoesProativasNaoExecutam() {
+        val day = 24L * 60 * 60 * 1000
+        val base = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 14, 7, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val history = listOf(
+            "liga a TV" to base,
+            "liga a TV" to base + day,
+            "liga a TV" to base + 2 * day,
+            "abre o WhatsApp" to base
+        )
+        val suggestions = NexaSuggestions.analyze(history)
+        assertEquals(1, suggestions.size)
+        assertEquals("liga a TV", suggestions[0].command)
+    }
+
+    // ------------------------------------------------- perguntas/calculadora
+
+    @Test
+    fun perguntasGeraisECalculadora() {
+        val calc = parse("quanto é 15% de 200")
+        assertTrue(calc is NexaCommand.Calculator)
+        assertEquals(30.0, (calc as NexaCommand.Calculator).result!!, 0.001)
+        val conv = parse("converte 10 km para milhas")
+        assertTrue(conv is NexaCommand.UnitConversion)
+        val weather = parse("como está o clima")
+        assertTrue(
+            weather is NexaCommand.GeneralQuestion &&
+                weather.kind == NexaQuestions.KIND_WEATHER
+        )
+        val currency = parse("quanto vale um dólar")
+        assertTrue(
+            currency is NexaCommand.GeneralQuestion &&
+                currency.kind == NexaQuestions.KIND_CURRENCY
+        )
+        // Regressões: frase livre não quebra os comandos de sempre.
+        assertTrue(parse("pausa") is NexaCommand.TvPause)
+        assertTrue(parse("aumenta o volume") is NexaCommand.TvVolumeUp)
+        assertTrue(
+            parse("por gentileza aumenta um pouco o som da televisão")
+                is NexaCommand.TvVolumeUp
+        )
+        assertTrue(parse("que horas são") is NexaCommand.WhatTime)
+        assertUnknown("tempo")
+    }
 }

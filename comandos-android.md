@@ -231,3 +231,19 @@ limite (3 níveis) para não entrar em laço. Só blocos simples e seguros:
 nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
 `javascript:` são recusados.
 
+
+## 16. Palavra de ativação, automações e perguntas (v9)
+
+- ✅ Acordar falando "Nexa"/"ei Nexa" sem tocar (aba Acessibilidade,
+  desligado por padrão; escuta contínua do reconhecedor do Android —
+  gasta bateria, ver aviso no README).
+- ✅ Automações quando/se/faça: bateria baixa/cheia, carregador,
+  tela ligada/desligada, fone, Wi-Fi, Bluetooth e abrir app, com
+  condição em texto ("dia de semana e entre 8 e 18") e variáveis
+  `{hora}`, `{data}`, `{bateria}`, `{resposta}`, `{wifi}` nos passos.
+- ✅ Perguntas sem chave: clima (Open-Meteo), calculadora, conversão
+  de unidades, cotação, notícias e tradução.
+- ✅ Casa inteligente HTTP local: modelos lâmpada/tomada/Tasmota/
+  Shelly/WLED + descoberta mDNS na rede local.
+- ✅ Sugestões proativas (só sugestão, nunca executa sozinho).
+- ⏳ IA gratuita opcional continua fora, por decisão anterior.

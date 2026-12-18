@@ -84,6 +84,9 @@ open class MainActivity : AppCompatActivity() {
         /** Extra: executar esta rotina ao abrir (agendamento disparado). */
         const val EXTRA_ROUTINE_ID = "com.nexus.nexa.EXTRA_ROTINA"
 
+        /** Extra: executar esta ação personalizada ao abrir (automação). */
+        const val EXTRA_ACTION_ID = "com.nexus.nexa.EXTRA_ACAO"
+
         private const val REQ_RECORD_AUDIO = 1
         private const val REQ_READ_CONTACTS = 2
         private const val REQ_LOCATION = 3
@@ -156,6 +159,10 @@ open class MainActivity : AppCompatActivity() {
     private var drawerActionsButton: Button? = null
     private var memoryContainer: LinearLayout? = null
     private var triggersContainer: LinearLayout? = null
+    private var automationsContainer: LinearLayout? = null
+    private var suggestionsContainer: LinearLayout? = null
+    private var smartHomeContainer: LinearLayout? = null
+    private var wakeWordStatusView: TextView? = null
     private var schedulesContainer: LinearLayout? = null
 
     // ---- voz ---------------------------------------------------------------
@@ -279,7 +286,12 @@ open class MainActivity : AppCompatActivity() {
         renderServiceStatus()
         // Conectar é ação única ao abrir (se já pareada) — render nunca conecta.
         if (isTvPaired()) connectTv()
+        // Palavra de ativação: se estava ligada, volta a escutar ao abrir
+        // (cobre boot em que o Android recusou subir o serviço sozinho).
+        if (!stripMode) NexaWakeWordStore.startIfEnabled(this)
         handleRoutineExtra(intent)
+        handleActionExtra(intent)
+        handleWakeCommandExtra(intent)
         handleListenExtra(intent)
     }
 
@@ -287,6 +299,8 @@ open class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleRoutineExtra(intent)
+        handleActionExtra(intent)
+        handleWakeCommandExtra(intent)
         handleListenExtra(intent)
     }
 
@@ -347,12 +361,32 @@ open class MainActivity : AppCompatActivity() {
         mainHandler.postDelayed({ runRoutine(routine) }, 450)
     }
 
+    /** Automação disparada: executa a ação personalizada em vez de ouvir. */
+    private fun handleActionExtra(intent: Intent?) {
+        val actionId = intent?.getStringExtra(EXTRA_ACTION_ID) ?: return
+        intent.removeExtra(EXTRA_ACTION_ID)
+        suppressListenOnce = true
+        val action = customActions.firstOrNull { it.id == actionId } ?: return
+        mainHandler.postDelayed({ runCustomAction(action) }, 450)
+    }
+
+    /** "Nexa, liga a TV": comando já veio da palavra de ativação. */
+    private fun handleWakeCommandExtra(intent: Intent?) {
+        val command = intent?.getStringExtra(NexaWakeWordStore.EXTRA_WAKE_COMMAND)
+            ?.takeIf { it.isNotBlank() } ?: return
+        intent.removeExtra(NexaWakeWordStore.EXTRA_WAKE_COMMAND)
+        suppressListenOnce = true
+        mainHandler.postDelayed({ executeCommand(command) }, 450)
+    }
+
     protected open fun handleListenExtra(intent: Intent?) {
         if (suppressListenOnce) {
             suppressListenOnce = false
             return
         }
         if (intent?.hasExtra(EXTRA_ROUTINE_ID) == true) return
+        if (intent?.hasExtra(EXTRA_ACTION_ID) == true) return
+        if (intent?.hasExtra(NexaWakeWordStore.EXTRA_WAKE_COMMAND) == true) return
         if (stripMode || intent?.getBooleanExtra(EXTRA_LISTEN, false) == true) {
             // Pequeno atraso para a janela/TTS assentarem antes de ouvir.
             mainHandler.postDelayed({ startListening() }, 350)
@@ -616,7 +650,10 @@ open class MainActivity : AppCompatActivity() {
                 null
             }
         }
-        if (index == 2) renderServiceStatus()
+        if (index == 2) {
+            renderServiceStatus()
+            renderWakeWordStatus()
+        }
         if (index == 1) renderTvStatus()
         if (index == 3) {
             renderHistory()
@@ -626,6 +663,8 @@ open class MainActivity : AppCompatActivity() {
             renderRoutines()
             renderSchedules()
             renderTriggers()
+            renderAutomations()
+            renderSuggestions()
         }
         if (index == 5) renderMemory()
     }
@@ -929,6 +968,56 @@ open class MainActivity : AppCompatActivity() {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(10) })
         accessCard.addView(serviceButtonsRow)
+
+        // Palavra de ativação "Nexa" (escuta contínua, desligada por padrão).
+        accessCard.addView(label(
+            "🎙️ Palavra de ativação “Nexa”", 17f, COLOR_TEXT, bold = true
+        ).apply { setPadding(0, dp(20), 0, dp(6)) })
+        accessCard.addView(label(
+            "Ligada, o Nexa escuta o tempo todo e acorda ao ouvir “Nexa” " +
+                "ou “ei Nexa” — sem tocar no celular. “Nexa, liga a TV” " +
+                "executa direto. Aviso honesto: não é um detector leve de " +
+                "verdade; é o reconhecedor de voz do Android em loop, então " +
+                "gasta bateria, pode apitar em alguns aparelhos e o áudio " +
+                "pode ir para a nuvem do Google conforme o aparelho. Nós " +
+                "não gravamos áudio. Desligue quando não precisar.",
+            13f, COLOR_MUTED
+        ))
+        val wakeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        wakeRow.addView(
+            label("Escutar “Nexa”", 16f, COLOR_TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        wakeRow.addView(Switch(this).apply {
+            isChecked = NexaWakeWordStore.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked -> setWakeWordEnabled(checked) }
+        })
+        accessCard.addView(wakeRow)
+        val pauseRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pauseRow.addView(
+            label("Pausar com a tela apagada (economiza bateria)", 14f, COLOR_TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        pauseRow.addView(Switch(this).apply {
+            isChecked = NexaWakeWordStore.pauseWhenScreenOff(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                NexaWakeWordStore.setPauseWhenScreenOff(this@MainActivity, checked)
+                NexaWakeWordStore.refresh(this@MainActivity)
+                renderWakeWordStatus()
+            }
+        })
+        accessCard.addView(pauseRow)
+        wakeWordStatusView = label("", 13f, COLOR_MUTED).apply {
+            setPadding(0, dp(8), 0, 0)
+        }
+        accessCard.addView(wakeWordStatusView)
 
         // Diagnóstico recolhível do segurar-volume/botão flutuante.
         wakeDiagnosticView = label("", 13f, COLOR_MUTED).apply {
@@ -1306,9 +1395,190 @@ open class MainActivity : AppCompatActivity() {
         ).apply { setPadding(0, dp(8), 0, 0) })
         root.addView(triggersCard)
 
+        // Automações quando/se/faça (condições + gatilhos novos).
+        val automationsCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        automationsCard.addView(cardTitle("🤖", "Automações (quando / se / faça)"))
+        automationsCard.addView(label(
+            "Quando acontecer o gatilho, se a condição bater, executar a " +
+                "rotina ou ação. Variáveis nos passos: {hora}, {data}, " +
+                "{bateria}, {resposta} (do passo HTTP anterior), {wifi}. " +
+                "Precisa da acessibilidade ligada para ouvir os eventos.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, 0, 0, dp(8)) })
+        automationsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        automationsCard.addView(automationsContainer)
+        val automationNameInput = textField("Nome da automação (ex.: Cheguei em casa)")
+        automationsCard.addView(automationNameInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
+        val automationTriggerSpinner = Spinner(this)
+        automationTriggerSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            NexaAutomationTriggers.ALL.map { NexaAutomationTriggers.label(it) }
+        )
+        automationsCard.addView(automationTriggerSpinner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+        val automationValueInput = textField(
+            "Valor do gatilho (rede/app/Bluetooth ou limite de bateria)"
+        )
+        automationsCard.addView(automationValueInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+        val automationConditionInput = textField(
+            "Condição opcional (ex.: dia de semana e entre 8 e 18)"
+        )
+        automationsCard.addView(automationConditionInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+        val automationTargetSpinner = Spinner(this)
+        val automationTargets = routines.map { it.name } + customActions.map { it.name }
+        automationTargetSpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, automationTargets
+        )
+        automationsCard.addView(automationTargetSpinner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+        automationsCard.addView(actionButton("Criar automação", accent = true).apply {
+            setOnClickListener {
+                val type = NexaAutomationTriggers.ALL.getOrNull(
+                    automationTriggerSpinner.selectedItemPosition
+                ) ?: NexaAutomationTriggers.FONE
+                val target = automationTargets.getOrNull(
+                    automationTargetSpinner.selectedItemPosition
+                )
+                val automation = NexaAutomation(
+                    id = "",
+                    name = automationNameInput.text.toString().trim()
+                        .ifBlank { "Automação" },
+                    triggerType = type,
+                    triggerValue = automationValueInput.text.toString().trim(),
+                    conditionText = automationConditionInput.text.toString().trim(),
+                    targetName = target ?: "",
+                    enabled = true
+                )
+                val error = NexaAutomations.validate(automation)
+                when {
+                    target == null ->
+                        respond("Crie uma rotina ou ação primeiro.", record = false)
+                    error != null -> respond(error, record = false)
+                    NexaAutomationStore.save(this@MainActivity, automation) == null ->
+                        respond("Não consegui salvar a automação.", record = false)
+                    else -> {
+                        automationNameInput.text.clear()
+                        automationValueInput.text.clear()
+                        automationConditionInput.text.clear()
+                        renderAutomations()
+                        respond(
+                            "Automação criada: " + NexaAutomations.describe(automation),
+                            record = false
+                        )
+                    }
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
+        root.addView(automationsCard)
+
+        // Sugestões proativas (só sugestão, nunca executa sozinho).
+        val suggestionsCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        suggestionsCard.addView(cardTitle("💡", "Sugestões"))
+        suggestionsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        suggestionsCard.addView(suggestionsContainer)
+        root.addView(suggestionsCard)
+
+        // Casa inteligente: modelos HTTP + descoberta na rede local.
+        val smartCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        smartCard.addView(cardTitle("🏠", "Casa inteligente (rede local)"))
+        smartCard.addView(label(
+            "Aparelhos com HTTP local (lâmpada, tomada, Tasmota, Shelly, " +
+                "WLED): digite o IP, escolha um modelo e ele vira uma ação " +
+                "personalizada editável. Descoberta acha aparelhos na mesma " +
+                "rede Wi-Fi; achar não garante que o caminho de controle " +
+                "seja o do modelo — confira e ajuste a ação criada.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, 0, 0, dp(8)) })
+        val smartIpInput = textField("IP do aparelho (ex.: 192.168.0.50)")
+        smartCard.addView(smartIpInput)
+        val smartButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        smartButtons.addView(actionButton("Ver modelos", accent = true).apply {
+            setOnClickListener {
+                renderSmartHomeTemplates(smartIpInput.text.toString().trim())
+            }
+        })
+        smartButtons.addView(actionButton("Descobrir na rede").apply {
+            setOnClickListener {
+                respond("Procurando aparelhos na rede local…", record = false)
+                NexaMdnsDiscovery.discover(
+                    this@MainActivity,
+                    onError = { message ->
+                        respond("Descoberta falhou: $message", record = false)
+                    }
+                ) { devices ->
+                    if (devices.isEmpty()) {
+                        respond(
+                            "Nenhum aparelho encontrado na rede local. " +
+                                "Confira se está no mesmo Wi-Fi.",
+                            record = false
+                        )
+                    } else {
+                        val firstIp = devices.firstOrNull()
+                            ?.addresses?.firstOrNull()
+                        if (firstIp != null) smartIpInput.setText(firstIp)
+                        respond(
+                            "Achei: " + devices.take(5).joinToString("; ") {
+                                it.label()
+                            },
+                            record = false
+                        )
+                    }
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(10) })
+        smartCard.addView(smartButtons)
+        smartHomeContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        smartCard.addView(smartHomeContainer)
+        root.addView(smartCard)
+
         renderRoutines()
         renderSchedules()
         renderTriggers()
+        renderAutomations()
+        renderSuggestions()
         refreshScheduleRoutineSpinner()
         renderScheduleDayChips()
         return ScrollView(this).apply { addView(root) }
@@ -1449,6 +1719,445 @@ open class MainActivity : AppCompatActivity() {
     }
 
     // ---- gatilhos de automação (aba Rotinas) --------------------------------
+
+    // ---- palavra de ativação "Nexa" -------------------------------------------
+
+    private fun renderWakeWordStatus() {
+        val view = wakeWordStatusView ?: return
+        val enabled = NexaWakeWordStore.isEnabled(this)
+        val running = NexaWakeWordStore.isServiceRunning()
+        val diag = NexaWakeWordStore.diagnostic(this)
+        val heard = NexaWakeWordStore.lastHeard(this)
+        view.text = buildString {
+            append(
+                when {
+                    enabled && running -> "Ligada e escutando. Fale “Nexa” ou “Nexa, liga a TV”."
+                    enabled -> "Ligada, mas o serviço não está rodando agora. Abra o Nexa de novo ou desligue e ligue."
+                    else -> "Desligada."
+                }
+            )
+            if (!heard.isNullOrBlank()) append("\nÚltimo ouvido: “$heard”.")
+            if (!diag.isNullOrBlank()) append("\nDiagnóstico: $diag")
+        }
+    }
+
+    private fun setWakeWordEnabled(want: Boolean) {
+        if (!want) {
+            NexaWakeWordStore.setEnabled(this, false)
+            renderWakeWordStatus()
+            respond("Palavra de ativação desligada.", record = false)
+            return
+        }
+        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!mic) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
+            respond(
+                "Preciso da permissão do microfone para escutar a palavra Nexa. " +
+                    "Permita e ligue de novo.",
+                record = false
+            )
+            renderWakeWordStatus()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_RECORD_AUDIO
+            )
+        }
+        val ok = NexaWakeWordStore.setEnabled(this, true)
+        renderWakeWordStatus()
+        respond(
+            if (ok) "Palavra de ativação ligada. Fale “Nexa” sem tocar no celular. " +
+                "Ela escuta o tempo todo, então gasta bateria."
+            else "Não consegui ligar a escuta agora. Veja o diagnóstico nesta tela.",
+            record = false
+        )
+    }
+
+    // ---- automações quando/se/faça + sugestões + casa inteligente -----------
+
+    private fun batteryPercentOrNull(): Int? {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?: return null
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        return if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null
+    }
+
+    private fun renderAutomations() {
+        val container = automationsContainer ?: return
+        container.removeAllViews()
+        val automations = NexaAutomationStore.all(this)
+        if (automations.isEmpty()) {
+            container.addView(label(
+                "Nenhuma automação ainda. Monte abaixo: quando acontecer algo, " +
+                    "se a condição bater, executar uma rotina ou ação. " +
+                    "Condições: ${NexaConditions.HELP_TEXT}",
+                13f, COLOR_MUTED
+            ).apply { setPadding(0, dp(6), 0, 0) })
+            return
+        }
+        for (automation in automations) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            row.addView(
+                label(NexaAutomations.describe(automation), 14f, COLOR_TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(Switch(this).apply {
+                isChecked = automation.enabled
+                setOnCheckedChangeListener { _, checked ->
+                    NexaAutomationStore.setEnabled(this@MainActivity, automation.id, checked)
+                }
+            })
+            row.addView(actionButton("Apagar").apply {
+                setOnClickListener {
+                    NexaAutomationStore.delete(this@MainActivity, automation.id)
+                    renderAutomations()
+                }
+            })
+            container.addView(row)
+        }
+    }
+
+    private fun renderSuggestions() {
+        val container = suggestionsContainer ?: return
+        container.removeAllViews()
+        val toggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        toggleRow.addView(
+            label("Sugestões ligadas", 15f, COLOR_TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        toggleRow.addView(Switch(this).apply {
+            isChecked = NexaSuggestionStore.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                NexaSuggestionStore.setEnabled(this@MainActivity, checked)
+                renderSuggestions()
+            }
+        })
+        container.addView(toggleRow)
+        if (!NexaSuggestionStore.isEnabled(this)) {
+            container.addView(label(
+                "Desligadas. Nada é sugerido nem executado sozinho.",
+                13f, COLOR_MUTED
+            ).apply { setPadding(0, dp(6), 0, 0) })
+            return
+        }
+        val pairs = NexaSuggestions.pairsFromMemory(NexaMemoryStore.all(this))
+        val pending = NexaSuggestionStore.pending(this, pairs)
+        if (pending.isEmpty()) {
+            container.addView(label(
+                "Nenhuma sugestão por enquanto. Se você repetir um comando em " +
+                    "horário parecido em dias diferentes, eu sugiro aqui — " +
+                    "sem executar nada sozinho.",
+                13f, COLOR_MUTED
+            ).apply { setPadding(0, dp(6), 0, 0) })
+            return
+        }
+        for (suggestion in pending) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(COLOR_SURFACE_ALT, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            }
+            box.addView(label(suggestion.description, 14f, COLOR_TEXT))
+            val buttons = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            buttons.addView(actionButton("Criar rotina", accent = true).apply {
+                setOnClickListener {
+                    val routine = NexaRoutine(
+                        id = NexaRoutineStore.newId("rotina"),
+                        name = suggestion.suggestedName,
+                        steps = listOf(suggestion.command)
+                    )
+                    routines.add(routine)
+                    NexaRoutineStore.saveRoutines(this@MainActivity, routines)
+                    NexaSuggestionStore.dismiss(this@MainActivity, suggestion.id)
+                    renderRoutines()
+                    renderSuggestions()
+                    refreshScheduleRoutineSpinner()
+                    respond(
+                        "Rotina “${routine.name}” criada com o passo “${suggestion.command}”. " +
+                            "Agende na aba Rotinas se quiser horário fixo.",
+                        record = false
+                    )
+                }
+            })
+            buttons.addView(actionButton("Dispensar").apply {
+                setOnClickListener {
+                    NexaSuggestionStore.dismiss(this@MainActivity, suggestion.id)
+                    renderSuggestions()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(10) })
+            box.addView(buttons)
+            container.addView(box)
+        }
+    }
+
+    private fun renderSmartHomeTemplates(ip: String) {
+        val container = smartHomeContainer ?: return
+        container.removeAllViews()
+        for (template in NexaSmartHome.templates()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            row.addView(
+                label("${template.name}\n${template.description}", 13f, COLOR_TEXT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            row.addView(actionButton("Criar ação").apply {
+                setOnClickListener {
+                    val actionName = template.name
+                        .substringBefore("(").trim().lowercase(Locale.ROOT)
+                    val created = NexaSmartHome.instantiateAction(
+                        template, ip, actionName
+                    )
+                    if (created == null) {
+                        respond(
+                            "Digite um IP válido do aparelho (ex.: 192.168.0.50) " +
+                                "antes de criar a ação.",
+                            record = false
+                        )
+                    } else {
+                        customActions.add(created)
+                        NexaCustomActionStore.save(this@MainActivity, customActions)
+                        renderCustomActions()
+                        respond(
+                            "Ação “${created.name}” criada. Fale “${created.name}” " +
+                                "para testar. ${template.notes}",
+                            record = false
+                        )
+                    }
+                }
+            })
+            container.addView(row)
+        }
+    }
+
+    // ---- perguntas gerais (fontes gratuitas sem chave) -----------------------
+
+    private fun answerGeneralQuestion(command: NexaCommand.GeneralQuestion) {
+        when (command.kind) {
+            NexaQuestions.KIND_WEATHER -> answerWeather(command.query)
+            NexaQuestions.KIND_CURRENCY -> answerCurrency(command.query)
+            NexaQuestions.KIND_NEWS -> answerNews(command.query)
+            NexaQuestions.KIND_TRANSLATE -> answerTranslate(command.query)
+            else -> webSearch(command.query)
+        }
+    }
+
+    private fun httpGetText(url: String): String? = try {
+        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
+        connection.setRequestProperty("User-Agent", "Nexa/1.0")
+        if (connection.responseCode in 200..299) {
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } else null
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun lastKnownLatLon(): Pair<Double, Double>? {
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return null
+        return try {
+            val manager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            var best: android.location.Location? = null
+            for (provider in listOf(
+                LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )) {
+                try {
+                    val loc = manager.getLastKnownLocation(provider) ?: continue
+                    if (best == null || loc.time > best.time) best = loc
+                } catch (_: Exception) {
+                }
+            }
+            best?.let { it.latitude to it.longitude }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun answerWeather(query: String) {
+        val latLon = lastKnownLatLon()
+        if (latLon == null) {
+            respond(
+                "Para o clima daqui eu preciso da localização já permitida. " +
+                    "Diga “onde estou” uma vez para permitir, ou peça “pesquisa clima”.",
+                record = false
+            )
+            return
+        }
+        respond("Consultando o clima…", record = false)
+        Thread {
+            val tomorrow = query.contains("amanha")
+            val url = "https://api.open-meteo.com/v1/forecast?latitude=${latLon.first}" +
+                "&longitude=${latLon.second}&current=temperature_2m,weather_code" +
+                "&daily=temperature_2m_max,temperature_2m_min," +
+                "precipitation_probability_max,weather_code&forecast_days=2&timezone=auto"
+            val body = httpGetText(url)
+            val answer = try {
+                if (body == null) null else {
+                    val json = org.json.JSONObject(body)
+                    val daily = json.getJSONObject("daily")
+                    val idx = if (tomorrow) 1 else 0
+                    val max = daily.getJSONArray("temperature_2m_max").getDouble(idx)
+                    val min = daily.getJSONArray("temperature_2m_min").getDouble(idx)
+                    val rain = daily.optJSONArray("precipitation_probability_max")
+                        ?.optInt(idx, -1) ?: -1
+                    val current = json.optJSONObject("current")
+                        ?.optDouble("temperature_2m", Double.NaN) ?: Double.NaN
+                    buildString {
+                        append(if (tomorrow) "Amanhã" else "Hoje")
+                        append(": mínima de ${min.toInt()} e máxima de ${max.toInt()} graus")
+                        if (!tomorrow && !current.isNaN()) {
+                            append(", agora ${current.toInt()} graus")
+                        }
+                        if (rain >= 0) append(", chance de chuva de $rain por cento")
+                        append(". Fonte: Open-Meteo.")
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+            runOnUiThread {
+                respond(answer ?: "Não consegui consultar o clima agora. Tente “pesquisa clima”.")
+            }
+        }.start()
+    }
+
+    private fun answerCurrency(query: String) {
+        respond("Consultando a cotação…", record = false)
+        Thread {
+            val code = when {
+                query.contains("euro") -> "EUR" to "euro"
+                query.contains("libra") -> "GBP" to "libra"
+                else -> "USD" to "dólar"
+            }
+            val amountMatch = Regex("(\\d+(?:[.,]\\d+)?)").find(query)
+            val amount = amountMatch?.groupValues?.get(1)
+                ?.replace(",", ".")?.toDoubleOrNull() ?: 1.0
+            val body = httpGetText(
+                "https://api.frankfurter.app/latest?from=${code.first}&to=BRL"
+            )
+            val answer = try {
+                if (body == null) null else {
+                    val rate = org.json.JSONObject(body)
+                        .getJSONObject("rates").getDouble("BRL")
+                    val total = amount * rate
+                    val amountText = NexaQuestions.formatNumber(amount, 2)
+                    val totalText = NexaQuestions.formatNumber(total, 2)
+                    "$amountText ${code.second} vale cerca de $totalText reais " +
+                        "(cotação de referência, fonte Frankfurter)."
+                }
+            } catch (_: Exception) {
+                null
+            }
+            runOnUiThread {
+                respond(answer ?: "Não consegui consultar a cotação agora.")
+            }
+        }.start()
+    }
+
+    private fun answerNews(query: String) {
+        respond("Buscando as notícias…", record = false)
+        Thread {
+            val topic = query.takeIf { it.isNotBlank() && it != "hoje" }
+            val url = if (topic == null) {
+                "https://news.google.com/rss?hl=pt-BR&gl=BR&ceid=BR:pt-419"
+            } else {
+                "https://news.google.com/rss/search?q=" + Uri.encode(topic) +
+                    "&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+            }
+            val body = httpGetText(url)
+            val titles = if (body == null) emptyList() else {
+                Regex("<item>.*?<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(body)
+                    .map {
+                        it.groupValues[1]
+                            .replace("<![CDATA[", "").replace("]]>", "")
+                            .replace("&amp;", "&").trim()
+                    }
+                    .filter { it.isNotBlank() }
+                    .take(3).toList()
+            }
+            runOnUiThread {
+                respond(
+                    if (titles.isEmpty()) "Não consegui buscar notícias agora."
+                    else "Principais notícias: " + titles.joinToString(". ") + "."
+                )
+            }
+        }.start()
+    }
+
+    private fun answerTranslate(query: String) {
+        val parts = query.split("|")
+        val term = parts.getOrNull(0)?.trim().orEmpty()
+        val language = parts.getOrNull(1)?.trim().orEmpty()
+        val code = when (language) {
+            "ingles" -> "en"
+            "espanhol" -> "es"
+            "frances" -> "fr"
+            "alemao" -> "de"
+            "italiano" -> "it"
+            "japones" -> "ja"
+            "coreano" -> "ko"
+            "chines" -> "zh-CN"
+            "portugues" -> "pt"
+            else -> "en"
+        }
+        if (term.isBlank()) {
+            respond("O que você quer traduzir?")
+            return
+        }
+        respond("Traduzindo…", record = false)
+        Thread {
+            val url = "https://api.mymemory.translated.net/get?q=" + Uri.encode(term) +
+                "&langpair=pt|" + code
+            val body = httpGetText(url)
+            val translated = try {
+                if (body == null) null else org.json.JSONObject(body)
+                    .getJSONObject("responseData").getString("translatedText")
+            } catch (_: Exception) {
+                null
+            }
+            runOnUiThread {
+                respond(
+                    if (translated.isNullOrBlank()) {
+                        "Não consegui traduzir agora."
+                    } else {
+                        "“$term” em $language é “$translated”."
+                    }
+                )
+            }
+        }.start()
+    }
 
     private fun renderTriggers() {
         val container = triggersContainer ?: return
@@ -1884,7 +2593,9 @@ open class MainActivity : AppCompatActivity() {
                 mainHandler.postDelayed({ finish() }, 1_200)
                 return
             }
-            val step = routine.steps[index]
+            val step = NexaVariables.expandNow(
+                routine.steps[index], Calendar.getInstance(), batteryPercentOrNull()
+            )
             val stepNumber = index + 1
             index++
             if (::responseView.isInitialized) {
@@ -2327,6 +3038,7 @@ open class MainActivity : AppCompatActivity() {
         }
         val failures = mutableListOf<String>()
         val notes = mutableListOf<String>()
+        var lastHttpResponse: String? = null
         var index = 0
 
         fun finish() {
@@ -2356,7 +3068,10 @@ open class MainActivity : AppCompatActivity() {
                 mainHandler.postDelayed({ finish() }, 400)
                 return
             }
-            val step = action.steps[index]
+            val step = NexaVariables.expandNow(
+                action.steps[index], Calendar.getInstance(),
+                batteryPercentOrNull(), lastHttpResponse
+            )
             val stepNumber = index + 1
             index++
             if (::responseView.isInitialized) {
@@ -2371,6 +3086,9 @@ open class MainActivity : AppCompatActivity() {
                 return
             }
             executeActionBlock(block, depth, collector) { ok, message ->
+                if (block is NexaActionBlock.HttpCall && message.isNotBlank()) {
+                    lastHttpResponse = message
+                }
                 if (!ok) {
                     failures.add("“$step”" + if (message.isNotBlank()) " ($message)" else "")
                 } else if (message.isNotBlank()) {
@@ -2445,10 +3163,7 @@ open class MainActivity : AppCompatActivity() {
                         // Resposta curta falada já; também entra no resumo
                         // quando a ação roda dentro de rotina.
                         if (depth == 0) speak(result.message)
-                        done(
-                            result.ok,
-                            if (depth == 0 && result.ok) "" else result.message
-                        )
+                        done(result.ok, result.message)
                     }
                 }.start()
             }
@@ -3325,6 +4040,9 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.CloseApp -> closeApp()
             is NexaCommand.ConfirmPending -> confirmPending(command.confirmed)
             is NexaCommand.ContextRef -> contextRef(command.action)
+            is NexaCommand.Calculator -> respond(NexaQuestions.calculatorAnswer(command))
+            is NexaCommand.UnitConversion -> respond(NexaQuestions.conversionAnswer(command))
+            is NexaCommand.GeneralQuestion -> answerGeneralQuestion(command)
             is NexaCommand.WhatTime -> respond(whatTimeText())
             is NexaCommand.WhatDate -> respond(whatDateText())
             is NexaCommand.WhatDay -> respond(whatDayText())
@@ -5383,6 +6101,12 @@ internal object NexaSpeechOutput {
     }
 
     private fun speakLocked(text: String) {
+        // Avisa a escuta da palavra-chave para não acordar com a própria voz.
+        appContext?.let {
+            NexaWakeWordStore.markTtsSpeaking(
+                it, (900L + text.length * 75L).coerceAtMost(20_000L)
+            )
+        }
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nexa-resposta")
     }
 
@@ -5390,5 +6114,6 @@ internal object NexaSpeechOutput {
     fun stop() {
         pending = null
         tts?.stop()
+        appContext?.let { NexaWakeWordStore.clearTtsSpeaking(it) }
     }
 }

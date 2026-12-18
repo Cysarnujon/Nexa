@@ -6,8 +6,39 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v8 — ações personalizadas com blocos)
+## Estado (v9 — palavra de ativação, automações e perguntas)
 
+- ✅ **Palavra de ativação “Nexa”** (aba ♿ Acessibilidade, desligada
+  por padrão): falar “Nexa”/“ei Nexa” sem tocar no celular abre a
+  faixa já ouvindo; “Nexa, liga a TV” executa direto. Serviço em
+  primeiro plano com notificação discreta, opção de pausar com a tela
+  apagada, volta após reiniciar se estava ligada e não acorda com a
+  própria voz. **Aviso honesto de bateria:** não é detector leve de
+  verdade (sem modelo dedicado/chave paga) — é o reconhecedor de voz
+  do Android em loop contínuo, então gasta bateria, pode apitar em
+  alguns aparelhos e o áudio pode ir para a nuvem do Google conforme
+  o aparelho. Nós não gravamos áudio.
+- ✅ **Automações quando/se/faça** (aba 🔁 Rotinas): gatilhos de fone,
+  Wi-Fi, Bluetooth, abrir app, **bateria baixa/cheia, carregador
+  conectado/desconectado e tela ligada/desligada**, com condição em
+  texto simples (“dia de semana e entre 8 e 18”, “bateria acima de
+  50”, “wifi Casa”) executando rotina ou ação personalizada.
+  **Variáveis** nos passos: `{hora}`, `{data}`, `{bateria}`,
+  `{resposta}` (passo HTTP anterior), `{wifi}` e outras.
+- ✅ **Perguntas gerais sem chave**: clima (Open-Meteo, localização já
+  permitida), calculadora e conversão de unidades por regra local,
+  cotação (Frankfurter), notícias (Google News RSS) e tradução
+  (MyMemory) — fontes gratuitas sem chave; sem internet, ele avisa.
+  Parser mais tolerante a frase livre (“aumenta um pouco o som da
+  televisão”), sem IA/chave.
+- ✅ **Casa inteligente local**: modelos prontos de lâmpada/tomada
+  HTTP, Tasmota, Shelly e WLED que viram ação personalizada editável,
+  mais descoberta de aparelhos na rede local (mDNS). HTTP puro local
+  liberado no manifesto (`usesCleartextTraffic`) porque esses
+  aparelhos falam assim; internet continua HTTPS.
+- ✅ **Sugestões proativas**: comando repetido em horário parecido em
+  dias diferentes vira sugestão de rotina na aba Rotinas — só
+  sugestão, nunca executa sozinho; interruptor para desligar.
 - ✅ **Ações personalizadas montáveis no APK** (menu lateral ☰ ›
   ⚡ Ações; home continua limpa): criar/editar/excluir ação com nome =
   frase de voz que dispara e passos um por linha no formato

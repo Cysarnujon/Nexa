@@ -20,6 +20,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.content.pm.PackageManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -425,6 +426,37 @@ class NexaAccessibilityService : AccessibilityService() {
                                 fireTriggers("fone", "fone")
                             }
                         }
+                        Intent.ACTION_POWER_CONNECTED ->
+                            fireTriggers(NexaAutomationTriggers.CARREGADOR_CONECTADO, "")
+                        Intent.ACTION_POWER_DISCONNECTED ->
+                            fireTriggers(NexaAutomationTriggers.CARREGADOR_DESCONECTADO, "")
+                        Intent.ACTION_SCREEN_ON ->
+                            fireTriggers(NexaAutomationTriggers.TELA_LIGADA, "")
+                        Intent.ACTION_SCREEN_OFF ->
+                            fireTriggers(NexaAutomationTriggers.TELA_DESLIGADA, "")
+                        Intent.ACTION_BATTERY_LOW ->
+                            fireTriggers(NexaAutomationTriggers.BATERIA_BAIXA, "")
+                        Intent.ACTION_BATTERY_OKAY -> Unit
+                        Intent.ACTION_BATTERY_CHANGED -> {
+                            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                            val percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+                            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                            if (percent >= 0) {
+                                fireTriggers(
+                                    NexaAutomationTriggers.BATERIA_BAIXA,
+                                    percent.toString()
+                                )
+                                if (percent >= 100 ||
+                                    status == BatteryManager.BATTERY_STATUS_FULL
+                                ) {
+                                    fireTriggers(
+                                        NexaAutomationTriggers.BATERIA_CHEIA,
+                                        percent.toString()
+                                    )
+                                }
+                            }
+                        }
                         BluetoothDevice.ACTION_ACL_CONNECTED -> {
                             val device: BluetoothDevice? =
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -449,6 +481,13 @@ class NexaAccessibilityService : AccessibilityService() {
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_HEADSET_PLUG)
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_BATTERY_LOW)
+                addAction(Intent.ACTION_BATTERY_OKAY)
+                addAction(Intent.ACTION_BATTERY_CHANGED)
             }
             registerReceiver(receiver, filter)
             triggerReceiver = receiver
@@ -514,7 +553,31 @@ class NexaAccessibilityService : AccessibilityService() {
         networkCallback = null
     }
 
-    /** Dispara rotinas dos gatilhos ligados que casam com o evento. */
+    private fun automationContext(): NexaAutomationContext {
+        val battery = registerReceiver(
+            null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        )
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val percent = if (level >= 0 && scale > 0) level * 100 / scale else null
+        val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val ssid = try {
+            val wifi = applicationContext
+                .getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            wifi.connectionInfo?.ssid?.trim('"')
+                ?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+        } catch (_: Exception) {
+            null
+        }
+        return NexaAutomationContext.fromCalendar(
+            java.util.Calendar.getInstance(), percent, ssid, charging
+        )
+    }
+
+    /** Dispara rotinas dos gatilhos e automações que casam com o evento. */
     private fun fireTriggers(eventType: String, eventValue: String) {
         val now = System.currentTimeMillis()
         val routines = try {
@@ -545,6 +608,63 @@ class NexaAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
                 // Abertura barrada em segundo plano: sem notificação aqui
                 // para não virar spam; o gatilho tenta no próximo evento.
+            }
+        }
+        fireAutomations(eventType, eventValue)
+    }
+
+    private fun fireAutomations(eventType: String, eventValue: String) {
+        val now = System.currentTimeMillis()
+        val context = automationContext()
+        val firing = try {
+            NexaAutomationStore.firing(this, eventType, eventValue, context)
+        } catch (_: Exception) {
+            return
+        }
+        if (firing.isEmpty()) return
+        val routines = try {
+            NexaRoutineStore.loadRoutines(this)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val actions = try {
+            NexaCustomActionStore.load(this)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for (automation in firing) {
+            val key = "automacao:" + automation.id
+            val last = lastTriggerAt[key] ?: 0L
+            // Bateria muda toda hora: no máximo 1x a cada 10 min nesses
+            // eventos; os demais, 1x por minuto como os gatilhos antigos.
+            val cooldown = if (
+                eventType == NexaAutomationTriggers.BATERIA_BAIXA ||
+                eventType == NexaAutomationTriggers.BATERIA_CHEIA
+            ) 600_000L else 60_000L
+            if (now - last < cooldown) continue
+            lastTriggerAt[key] = now
+            val routine = NexaRoutineStore.findBySpokenName(
+                routines, automation.targetName
+            )
+            val action = if (routine == null) {
+                NexaCustomActionStore.findBySpokenName(actions, automation.targetName)
+            } else null
+            if (routine == null && action == null) continue
+            try {
+                startActivity(
+                    Intent(this, NexaStripActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        if (routine != null) {
+                            putExtra(MainActivity.EXTRA_ROUTINE_ID, routine.id)
+                        } else if (action != null) {
+                            putExtra(MainActivity.EXTRA_ACTION_ID, action.id)
+                        }
+                    }
+                )
+            } catch (_: Exception) {
+                // Abertura barrada em segundo plano: tenta no próximo evento.
             }
         }
     }

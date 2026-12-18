@@ -254,6 +254,27 @@ object NexaCommandLibrary {
                     )
                 ),
                 NexaLibrarySubcategory(
+                    "Perguntas e contas",
+                    listOf(
+                        ok("Clima de hoje", "como está o clima", "Open-Meteo, sem chave; usa localização já permitida"),
+                        ok("Clima de amanhã", "vai chover amanhã"),
+                        model("Calculadora", "quanto é ", "Ex.: quanto é 15% de 200; raiz de 144"),
+                        model("Converter unidades", "converte ", "Ex.: converte 10 km para milhas"),
+                        ok("Cotação do dólar", "quanto vale um dólar", "Fonte gratuita sem chave"),
+                        ok("Notícias de hoje", "notícias de hoje"),
+                        model("Traduzir", "como se diz ", "Ex.: como se diz bom dia em inglês")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Palavra de ativação e automações",
+                    listOf(
+                        lock("Acordar falando Nexa", "ajuda", "Ligar na aba Acessibilidade; escuta contínua gasta bateria"),
+                        lock("Automações quando/se/faça", "ajuda", "Aba Rotinas: bateria, carregador, tela, fone, Wi-Fi, Bluetooth, app + condição"),
+                        lock("Casa inteligente HTTP", "ajuda", "Aba Rotinas: modelos de lâmpada/tomada e descoberta na rede local"),
+                        lock("Sugestões proativas", "ajuda", "Aba Rotinas; só sugere, nunca executa sozinho")
+                    )
+                ),
+                NexaLibrarySubcategory(
                     "Hora, alarme e timer",
                     listOf(
                         ok("Que horas são", "que horas são"),

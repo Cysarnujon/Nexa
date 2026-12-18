@@ -340,7 +340,11 @@ class NexaRoutineBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         when (intent?.action) {
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED -> NexaRoutineScheduler.scheduleAll(context)
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                NexaRoutineScheduler.scheduleAll(context)
+                // Palavra de ativação volta a escutar se estava ligada.
+                NexaWakeWordStore.startIfEnabled(context)
+            }
         }
     }
 }
