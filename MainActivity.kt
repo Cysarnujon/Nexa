@@ -2,6 +2,8 @@ package com.nexus.nexa
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.IntentFilter
 import android.hardware.Sensor
@@ -28,6 +30,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.MediaStore
@@ -145,6 +149,11 @@ open class MainActivity : AppCompatActivity() {
     private lateinit var historyContainer: LinearLayout
     private lateinit var unknownContainer: LinearLayout
     private var routinesContainer: LinearLayout? = null
+    private var actionsContainer: LinearLayout? = null
+    private var libraryPane: LinearLayout? = null
+    private var actionsPane: LinearLayout? = null
+    private var drawerLibraryButton: Button? = null
+    private var drawerActionsButton: Button? = null
     private var memoryContainer: LinearLayout? = null
     private var triggersContainer: LinearLayout? = null
     private var schedulesContainer: LinearLayout? = null
@@ -215,11 +224,22 @@ open class MainActivity : AppCompatActivity() {
     private var scheduleMinuteInput: EditText? = null
     private val scheduleDayChips = mutableMapOf<Int, TextView>()
     private val scheduleSelectedDays = mutableSetOf<Int>()
-    /** Coleta de respostas durante uma rotina (sem falar passo a passo). */
-    private var routineCollecting = false
-    private val routineStepResults = mutableListOf<String>()
-    private var routineRunning = false
+    /**
+     * Coleta de respostas durante rotina/ação personalizada (sem falar
+     * passo a passo; só o resumo final é falado). Pilha porque rotina
+     * pode chamar ação e ação pode chamar rotina.
+     */
+    private val responseCollectors = ArrayDeque<MutableList<String>>()
+    /** Execuções (rotina/ação) em andamento; topo só roda uma por vez. */
+    private var activeExecutions = 0
     private var suppressListenOnce = false
+
+    // ---- ações personalizadas (blocos montáveis no APK) --------------------
+    private var customActions = mutableListOf<NexaCustomAction>()
+    private var editingActionId: String? = null
+    private var actionNameInput: EditText? = null
+    private var actionStepsInput: EditText? = null
+    private var actionImportInput: EditText? = null
 
     private var pendingCallName: String? = null
     private var pendingContactAction: String = "call"
@@ -240,6 +260,7 @@ open class MainActivity : AppCompatActivity() {
         loadUnknownPhrases()
         routines = NexaRoutineStore.loadRoutines(this)
         schedules = NexaRoutineStore.loadSchedules(this)
+        customActions = NexaCustomActionStore.load(this)
         // Reagenda tudo ao abrir: cobre permissão de alarme exato recém-
         // concedida e agendamentos criados antes de um reinício.
         NexaRoutineScheduler.scheduleAll(this)
@@ -1626,6 +1647,8 @@ open class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        // Ações personalizadas entram como passo pelo nome.
+        phrases.addAll(customActions.map { it.name })
         val distinct = phrases.distinct().sorted()
         AlertDialog.Builder(this)
             .setTitle("Adicionar passo da biblioteca")
@@ -1791,18 +1814,24 @@ open class MainActivity : AppCompatActivity() {
      * progresso e falando só o resumo final. Passo que falhar (resposta de
      * erro ou frase não entendida) não cancela os seguintes.
      */
-    private fun runRoutine(routine: NexaRoutine, depth: Int = 0) {
-        if (routineRunning && depth == 0) {
-            respond("Já estou executando uma rotina. Espera ela terminar.", record = false)
+    private fun runRoutine(
+        routine: NexaRoutine,
+        depth: Int = 0,
+        onDone: ((List<String>) -> Unit)? = null
+    ) {
+        if (depth == 0 && activeExecutions > 0) {
+            respond("Já estou executando outra coisa. Espera terminar.", record = false)
+            onDone?.invoke(listOf("“${routine.name}” (ocupado)"))
             return
         }
         if (routine.steps.isEmpty()) {
             respond("A rotina “${routine.name}” não tem passos ainda.")
+            onDone?.invoke(listOf("“${routine.name}” (sem passos)"))
             return
         }
-        routineRunning = true
-        routineCollecting = true
-        if (depth == 0) routineStepResults.clear()
+        activeExecutions++
+        val collector = mutableListOf<String>()
+        responseCollectors.addLast(collector)
         lastHeard = routine.name
         showHeardText("Rotina: ${routine.name}")
         if (::responseView.isInitialized) {
@@ -1831,8 +1860,8 @@ open class MainActivity : AppCompatActivity() {
         var index = 0
 
         fun finish() {
-            routineCollecting = false
-            routineRunning = false
+            responseCollectors.remove(collector)
+            activeExecutions--
             val total = routine.steps.size
             val okCount = total - failures.size
             val summary = when {
@@ -1846,6 +1875,7 @@ open class MainActivity : AppCompatActivity() {
                         "$total passos. Falhou: " + failures.joinToString("; ") + "."
             }
             respond(summary, heard = routine.name)
+            onDone?.invoke(failures)
         }
 
         fun nextStep() {
@@ -1861,7 +1891,30 @@ open class MainActivity : AppCompatActivity() {
                 responseView.text =
                     "“${routine.name}” — passo $stepNumber/${routine.steps.size}: $step"
             }
-            val resultsBefore = routineStepResults.size
+            // Passo = nome de ação personalizada (ou frase aprendida que
+            // aponta para uma): executa e espera terminar.
+            val effectiveStep = NexaMemoryStore.findLearned(this, step)
+                ?.actionPhrase ?: step
+            val customAction =
+                NexaCustomActionStore.findBySpokenName(customActions, effectiveStep)
+            if (customAction != null) {
+                if (depth >= 3) {
+                    failures.add("“$step” (aninhamento demais)")
+                    mainHandler.postDelayed({ nextStep() }, 250)
+                    return
+                }
+                runCustomAction(customAction, depth + 1) { nestedFailures ->
+                    if (nestedFailures.isNotEmpty()) {
+                        failures.add(
+                            "“$step” (ação falhou em: " +
+                                nestedFailures.joinToString("; ") + ")"
+                        )
+                    }
+                    nextStep()
+                }
+                return
+            }
+            val resultsBefore = collector.size
             val parsed = CommandParser.parse(step)
             val nested = when (parsed) {
                 is NexaCommand.RunRoutine ->
@@ -1871,19 +1924,17 @@ open class MainActivity : AppCompatActivity() {
                 else -> null
             }
             when {
-                nested != null && nested.id != routine.id && depth < 2 -> {
-                    // Rotina dentro de rotina: expande os passos dela.
-                    val wasCollecting = routineCollecting
-                    routineCollecting = false
-                    routineRunning = false
-                    runRoutine(nested, depth + 1)
-                    // A rotina interna fala o resumo dela; a externa segue
-                    // depois de um respiro proporcional aos passos.
-                    mainHandler.postDelayed({
-                        routineCollecting = wasCollecting
-                        routineRunning = true
+                nested != null && nested.id != routine.id && depth < 3 -> {
+                    // Rotina dentro de rotina: espera ela terminar de verdade.
+                    runRoutine(nested, depth + 1) { nestedFailures ->
+                        if (nestedFailures.isNotEmpty()) {
+                            failures.add(
+                                "“$step” (rotina falhou em: " +
+                                    nestedFailures.joinToString("; ") + ")"
+                            )
+                        }
                         nextStep()
-                    }, 1_200L + nested.steps.size * 1_100L)
+                    }
                     return
                 }
                 parsed is NexaCommand.Unknown && nested == null -> {
@@ -1901,7 +1952,7 @@ open class MainActivity : AppCompatActivity() {
                 else -> 900L
             }
             mainHandler.postDelayed({
-                val newResults = routineStepResults.drop(resultsBefore)
+                val newResults = collector.drop(resultsBefore)
                 val failure = newResults.firstOrNull { isFailureResponse(it) }
                 if (failure != null) failures.add("“$step”")
                 nextStep()
@@ -1924,6 +1975,631 @@ open class MainActivity : AppCompatActivity() {
             normalized.startsWith("para quem") ||
             normalized.contains("nao esta disponivel") ||
             normalized.contains("sem reconhecimento de voz")
+    }
+
+    // ---- ações personalizadas: tela (menu lateral) -------------------------
+
+    private fun buildActionsPane(): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(14), dp(2), dp(8))
+        }
+        root.addView(label("⚡ Ações personalizadas", 18f, COLOR_TEXT, bold = true))
+        root.addView(label(
+            "Monte a sua ação com blocos simples, um por linha. O nome é a " +
+                "frase que você fala para executar (ex.: “hora de focar”). " +
+                "Também dá para tocar em Executar, usar dentro de uma rotina " +
+                "(passo = nome da ação) ou ensinar outra frase para ela.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, dp(4), 0, dp(6)) })
+
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        actionsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(actionsContainer)
+        content.addView(actionButton("Nova ação", accent = true).apply {
+            setOnClickListener { startActionEditor(null) }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
+
+        // Editor: nome (frase de voz) + passos "bloco: valor".
+        val editor = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        editor.addView(cardTitle("✏️", "Editor de ação"))
+        actionNameInput = textField("Nome = frase de voz (ex.: hora de focar)")
+        editor.addView(actionNameInput)
+        actionStepsInput = textField("Passos, um bloco por linha").apply {
+            isSingleLine = false
+            minLines = 4
+            gravity = Gravity.TOP
+        }
+        editor.addView(
+            actionStepsInput,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        )
+        val editorButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        editorButtons.addView(actionButton("Adicionar bloco").apply {
+            setOnClickListener { showBlockTemplatePicker() }
+        })
+        editorButtons.addView(actionButton("Salvar ação", accent = true).apply {
+            setOnClickListener { saveActionFromEditor() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(8) })
+        editor.addView(editorButtons)
+        editor.addView(label(NexaActionBlocks.HELP_TEXT, 12f, COLOR_MUTED).apply {
+            setPadding(0, dp(12), 0, 0)
+        })
+        content.addView(editor)
+
+        // Importar colando o JSON exportado de outra ação.
+        val importCard = card().apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        importCard.addView(cardTitle("📋", "Importar ação"))
+        importCard.addView(label(
+            "Cole aqui o texto exportado de uma ação (JSON) e toque em Importar.",
+            13f, COLOR_MUTED
+        ).apply { setPadding(0, 0, 0, dp(8)) })
+        actionImportInput = textField("{\"nome\": \"…\", \"passos\": [\"falar: olá\"]}").apply {
+            isSingleLine = false
+            minLines = 2
+            gravity = Gravity.TOP
+        }
+        importCard.addView(actionImportInput)
+        importCard.addView(actionButton("Importar", accent = true).apply {
+            setOnClickListener { importActionFromText() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+        content.addView(importCard)
+
+        val scroll = ScrollView(this).apply { addView(content) }
+        root.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+        return root
+    }
+
+    private fun renderCustomActions() {
+        val container = actionsContainer ?: return
+        container.removeAllViews()
+        if (customActions.isEmpty()) {
+            container.addView(label(
+                "Nenhuma ação ainda. Toque em “Nova ação” para montar a primeira.",
+                14f, COLOR_MUTED
+            ).apply { setPadding(0, dp(8), 0, 0) })
+            return
+        }
+        for (action in customActions) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(COLOR_SURFACE, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            }
+            box.addView(label(
+                "“${action.name}”" + if (action.builtin) "  •  exemplo" else "",
+                16f, COLOR_TEXT, bold = true
+            ))
+            action.steps.forEachIndexed { index, step ->
+                box.addView(label(
+                    "${index + 1}. $step", 13f, COLOR_MUTED
+                ).apply { setPadding(0, dp(2), 0, 0) })
+            }
+            val buttons = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            buttons.addView(actionButton("Executar", accent = true).apply {
+                setOnClickListener {
+                    closeDrawer()
+                    selectTab(0)
+                    runCustomAction(action)
+                }
+            })
+            buttons.addView(actionButton("Editar").apply {
+                setOnClickListener { startActionEditor(action) }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(6) })
+            buttons.addView(actionButton("Exportar").apply {
+                setOnClickListener { exportAction(action) }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(6) })
+            buttons.addView(actionButton("Excluir").apply {
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Excluir “${action.name}”?")
+                        .setMessage("A frase deixa de executar esta ação.")
+                        .setPositiveButton("Excluir") { _, _ ->
+                            customActions.removeAll { it.id == action.id }
+                            NexaCustomActionStore.save(this@MainActivity, customActions)
+                            renderCustomActions()
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(6) })
+            box.addView(buttons)
+            container.addView(box)
+        }
+    }
+
+    private fun startActionEditor(action: NexaCustomAction?) {
+        editingActionId = action?.id
+        actionNameInput?.setText(action?.name ?: "")
+        actionStepsInput?.setText(action?.steps?.joinToString("\n") ?: "")
+        actionNameInput?.requestFocus()
+        respond(
+            if (action == null) {
+                "Nova ação: dê um nome (a frase de voz) e um bloco por linha."
+            } else {
+                "Editando “${action.name}”. Altere e toque em Salvar ação."
+            },
+            record = false
+        )
+    }
+
+    private fun saveActionFromEditor() {
+        val name = actionNameInput?.text?.toString()?.trim().orEmpty()
+        val steps = actionStepsInput?.text?.toString()
+            ?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val problem = actionSaveProblem(name, steps, editingActionId)
+        if (problem != null) {
+            respond(problem, record = false)
+            return
+        }
+        val existing = customActions.firstOrNull { it.id == editingActionId }
+        if (existing != null) {
+            val index = customActions.indexOf(existing)
+            customActions[index] = existing.copy(name = name, steps = steps)
+        } else {
+            customActions.add(
+                NexaCustomAction(NexaCustomActionStore.newId(), name, steps)
+            )
+        }
+        editingActionId = null
+        NexaCustomActionStore.save(this, customActions)
+        renderCustomActions()
+        respond(
+            "Ação “$name” salva com ${steps.size} passo(s). " +
+                "É só falar “$name” para executar.",
+            record = false
+        )
+    }
+
+    /** null = pode salvar; senão, o motivo em linguagem simples. */
+    private fun actionSaveProblem(
+        name: String,
+        steps: List<String>,
+        editingId: String?
+    ): String? {
+        if (name.isBlank()) {
+            return "A ação precisa de um nome — é a frase que você vai falar."
+        }
+        val errors = NexaActionBlocks.validate(steps)
+        if (errors.isNotEmpty()) {
+            return "Não salvei: " + errors.joinToString("; ") + "."
+        }
+        val normalizedName = CommandParser.normalize(name)
+        if (customActions.any {
+                it.id != editingId &&
+                    CommandParser.normalize(it.name) == normalizedName
+            }
+        ) {
+            return "Já existe uma ação chamada “$name”. Escolha outra frase."
+        }
+        if (NexaRoutineStore.findBySpokenName(routines, name) != null) {
+            return "“$name” já é o nome de uma rotina. Escolha outra frase " +
+                "para não confundir."
+        }
+        if (CommandParser.parse(name) !is NexaCommand.Unknown) {
+            return "“$name” já é um comando que eu conheço. Escolha outra " +
+                "frase para a ação, senão uma esconde a outra."
+        }
+        return null
+    }
+
+    private fun showBlockTemplatePicker() {
+        val templates = NexaActionBlocks.TEMPLATES
+        AlertDialog.Builder(this)
+            .setTitle("Adicionar bloco")
+            .setItems(templates.toTypedArray()) { _, which ->
+                val current = actionStepsInput?.text?.toString().orEmpty()
+                val updated = if (current.isBlank()) templates[which]
+                else current.trimEnd() + "\n" + templates[which]
+                actionStepsInput?.setText(updated)
+                actionStepsInput?.setSelection(updated.length)
+                actionStepsInput?.requestFocus()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun exportAction(action: NexaCustomAction) {
+        val json = NexaCustomActionStore.exportJson(action)
+        try {
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Ação do Nexa", json))
+        } catch (_: Exception) {
+            // Sem área de transferência: o diálogo abaixo mostra o texto.
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Exportar “${action.name}”")
+            .setMessage("Copiei para a área de transferência. É só colar onde " +
+                "quiser guardar ou mandar:\n\n$json")
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    private fun importActionFromText() {
+        val raw = actionImportInput?.text?.toString().orEmpty()
+        val imported = NexaCustomActionStore.importJson(raw)
+        if (imported == null) {
+            respond(
+                "Não entendi esse texto. Cole o JSON exportado de uma ação, " +
+                    "no formato {\"nome\": \"…\", \"passos\": [\"falar: olá\"]}.",
+                record = false
+            )
+            return
+        }
+        val (name, steps) = imported
+        val problem = actionSaveProblem(name, steps, editingId = null)
+        if (problem != null) {
+            respond("Não importei: $problem", record = false)
+            return
+        }
+        customActions.add(
+            NexaCustomAction(NexaCustomActionStore.newId(), name, steps)
+        )
+        NexaCustomActionStore.save(this, customActions)
+        actionImportInput?.text?.clear()
+        renderCustomActions()
+        respond(
+            "Ação “$name” importada com ${steps.size} passo(s). " +
+                "Fale “$name” para executar.",
+            record = false
+        )
+    }
+
+    // ---- ações personalizadas: execução ------------------------------------
+
+    /**
+     * Executa uma ação personalizada em sequência, com progresso na tela.
+     * Passo que falhar é reportado no resumo e não cancela os seguintes.
+     * [depth] limita aninhamento ação↔rotina↔comando (sem laço infinito).
+     */
+    private fun runCustomAction(
+        action: NexaCustomAction,
+        depth: Int = 0,
+        onDone: ((List<String>) -> Unit)? = null
+    ) {
+        if (depth == 0 && activeExecutions > 0) {
+            respond(
+                "Já estou executando outra coisa. Espera terminar.",
+                record = false
+            )
+            onDone?.invoke(listOf("“${action.name}” (ocupado)"))
+            return
+        }
+        if (action.steps.isEmpty()) {
+            respond("A ação “${action.name}” não tem passos ainda.")
+            onDone?.invoke(listOf("“${action.name}” (sem passos)"))
+            return
+        }
+        activeExecutions++
+        val collector = mutableListOf<String>()
+        responseCollectors.addLast(collector)
+        lastHeard = action.name
+        showHeardText("Ação: ${action.name}")
+        if (::responseView.isInitialized) {
+            responseView.text = "Executando “${action.name}”…"
+        }
+        val failures = mutableListOf<String>()
+        val notes = mutableListOf<String>()
+        var index = 0
+
+        fun finish() {
+            responseCollectors.remove(collector)
+            activeExecutions--
+            val total = action.steps.size
+            val okCount = total - failures.size
+            val summary = when {
+                failures.isEmpty() ->
+                    "Pronto: “${action.name}” executada, $total de $total passos."
+                okCount == 0 ->
+                    "“${action.name}” não conseguiu executar nenhum passo: " +
+                        failures.joinToString("; ") + "."
+                else ->
+                    "“${action.name}” executada com ressalvas: $okCount de " +
+                        "$total passos. Falhou: " +
+                        failures.joinToString("; ") + "."
+            }
+            val full = if (notes.isEmpty()) summary
+            else summary + " " + notes.joinToString(" ")
+            respond(full, heard = action.name)
+            onDone?.invoke(failures)
+        }
+
+        fun nextStep() {
+            if (index >= action.steps.size) {
+                mainHandler.postDelayed({ finish() }, 400)
+                return
+            }
+            val step = action.steps[index]
+            val stepNumber = index + 1
+            index++
+            if (::responseView.isInitialized) {
+                responseView.text =
+                    "“${action.name}” — passo $stepNumber/${action.steps.size}: $step"
+            }
+            val parsed = NexaActionBlocks.parse(step)
+            val block = parsed.block
+            if (block == null) {
+                failures.add("“$step” (${parsed.error ?: "bloco inválido"})")
+                mainHandler.postDelayed({ nextStep() }, 250)
+                return
+            }
+            executeActionBlock(block, depth, collector) { ok, message ->
+                if (!ok) {
+                    failures.add("“$step”" + if (message.isNotBlank()) " ($message)" else "")
+                } else if (message.isNotBlank()) {
+                    notes.add(message)
+                }
+                nextStep()
+            }
+        }
+
+        mainHandler.postDelayed({ nextStep() }, 200)
+    }
+
+    /** Executa um bloco e chama [done] com (sucesso, recado para o resumo). */
+    private fun executeActionBlock(
+        block: NexaActionBlock,
+        depth: Int,
+        collector: MutableList<String>,
+        done: (Boolean, String) -> Unit
+    ) {
+        when (block) {
+            is NexaActionBlock.Speak -> {
+                if (::responseView.isInitialized) responseView.text = block.text
+                speak(block.text)
+                // Respiro proporcional para a fala não atropelar o próximo passo.
+                val delay = (700L + block.text.length * 55L).coerceAtMost(6_000L)
+                mainHandler.postDelayed({ done(true, "") }, delay)
+            }
+            is NexaActionBlock.Wait -> {
+                mainHandler.postDelayed(
+                    { done(true, "") },
+                    (block.seconds * 1_000).toLong()
+                )
+            }
+            is NexaActionBlock.Vibrate -> {
+                val ok = vibratePhone(block.millis)
+                mainHandler.postDelayed(
+                    { done(ok, if (ok) "" else "não consegui vibrar") }, 350
+                )
+            }
+            is NexaActionBlock.Flashlight -> {
+                val before = collector.size
+                setFlashlight(block.turnOn)
+                waitStepResult(collector, before, 500, done)
+            }
+            is NexaActionBlock.MediaVolume -> {
+                val before = collector.size
+                phoneVolume(NexaCommand.PhoneVolume("media", null, block.percent))
+                waitStepResult(collector, before, 500, done)
+            }
+            is NexaActionBlock.Brightness -> {
+                val before = collector.size
+                setBrightness(NexaCommand.Brightness(null, block.percent))
+                waitStepResult(collector, before, 700, done)
+            }
+            is NexaActionBlock.OpenApp -> {
+                val before = collector.size
+                openAppByName(block.name)
+                waitStepResult(collector, before, 1_600, done)
+            }
+            is NexaActionBlock.OpenLink -> {
+                val before = collector.size
+                openSite(block.url)
+                waitStepResult(collector, before, 700, done)
+            }
+            is NexaActionBlock.HttpCall -> {
+                Thread {
+                    val result = NexaActionHttp.call(block.url, block.body)
+                    runOnUiThread {
+                        if (::responseView.isInitialized) {
+                            responseView.text = result.message
+                        }
+                        // Resposta curta falada já; também entra no resumo
+                        // quando a ação roda dentro de rotina.
+                        if (depth == 0) speak(result.message)
+                        done(
+                            result.ok,
+                            if (depth == 0 && result.ok) "" else result.message
+                        )
+                    }
+                }.start()
+            }
+            is NexaActionBlock.Global -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    done(
+                        false,
+                        "precisa da acessibilidade ligada (aba Acessibilidade)"
+                    )
+                } else {
+                    // Na faixa, ela precisa sair antes de voltar.
+                    if (stripMode && block.action == "back") {
+                        service.performDelayed(block.action, 850)
+                        mainHandler.postDelayed({ finishStripAfterGlobalAction() }, 300)
+                    } else {
+                        service.performDelayed(block.action, 450)
+                    }
+                    mainHandler.postDelayed({ done(true, "") }, 800)
+                }
+            }
+            is NexaActionBlock.Routine -> {
+                val routine = NexaRoutineStore.findBySpokenName(routines, block.name)
+                when {
+                    routine == null ->
+                        done(false, "não achei a rotina “${block.name}”")
+                    depth >= 3 ->
+                        done(false, "aninhamento demais (ação dentro de rotina dentro de ação…)")
+                    else -> runRoutine(routine, depth + 1) { nestedFailures ->
+                        done(
+                            nestedFailures.isEmpty(),
+                            if (nestedFailures.isEmpty()) ""
+                            else "rotina “${routine.name}” falhou em: " +
+                                nestedFailures.joinToString("; ")
+                        )
+                    }
+                }
+            }
+            is NexaActionBlock.Command -> {
+                executePhraseAsStep(block.phrase, depth, collector, done)
+            }
+        }
+    }
+
+    /**
+     * Passo "comando: <frase>": se a frase é ação/rotina/aprendizado,
+     * executa aninhado esperando terminar; senão, comando normal do Nexa.
+     */
+    private fun executePhraseAsStep(
+        phrase: String,
+        depth: Int,
+        collector: MutableList<String>,
+        done: (Boolean, String) -> Unit
+    ) {
+        // Aprendizado aponta para outra frase (pode ser uma ação).
+        val learned = NexaMemoryStore.findLearned(this, phrase)
+        if (learned != null &&
+            CommandParser.normalize(learned.actionPhrase) !=
+            CommandParser.normalize(phrase)
+        ) {
+            if (depth >= 3) {
+                done(false, "aninhamento demais")
+                return
+            }
+            executePhraseAsStep(learned.actionPhrase, depth + 1, collector, done)
+            return
+        }
+        val action = NexaCustomActionStore.findBySpokenName(customActions, phrase)
+        if (action != null) {
+            if (depth >= 3) {
+                done(false, "aninhamento demais (ação chamando ação…)")
+                return
+            }
+            runCustomAction(action, depth + 1) { nestedFailures ->
+                done(
+                    nestedFailures.isEmpty(),
+                    if (nestedFailures.isEmpty()) ""
+                    else "ação “${action.name}” falhou em: " +
+                        nestedFailures.joinToString("; ")
+                )
+            }
+            return
+        }
+        val parsed = CommandParser.parse(phrase)
+        val routine = when (parsed) {
+            is NexaCommand.RunRoutine ->
+                NexaRoutineStore.findBySpokenName(routines, parsed.name)
+            is NexaCommand.Unknown ->
+                NexaRoutineStore.findBySpokenName(routines, phrase)
+            else -> null
+        }
+        if (routine != null) {
+            if (depth >= 3) {
+                done(false, "aninhamento demais")
+                return
+            }
+            runRoutine(routine, depth + 1) { nestedFailures ->
+                done(
+                    nestedFailures.isEmpty(),
+                    if (nestedFailures.isEmpty()) ""
+                    else "rotina “${routine.name}” falhou em: " +
+                        nestedFailures.joinToString("; ")
+                )
+            }
+            return
+        }
+        if (parsed is NexaCommand.Unknown) {
+            done(false, "não entendi o comando “$phrase”")
+            return
+        }
+        val before = collector.size
+        executeCommand(phrase)
+        val delay = when (parsed) {
+            is NexaCommand.TvPower -> 2_800L
+            is NexaCommand.TvOpenApp -> 2_000L
+            is NexaCommand.OpenApp -> 1_600L
+            else -> 900L
+        }
+        waitStepResult(collector, before, delay, done)
+    }
+
+    /** Espera a resposta coletada do passo e traduz para sucesso/falha. */
+    private fun waitStepResult(
+        collector: MutableList<String>,
+        resultsBefore: Int,
+        delayMs: Long,
+        done: (Boolean, String) -> Unit
+    ) {
+        mainHandler.postDelayed({
+            val failure = collector.drop(resultsBefore)
+                .firstOrNull { isFailureResponse(it) }
+            if (failure != null) done(false, failure) else done(true, "")
+        }, delayMs)
+    }
+
+    private fun vibratePhone(millis: Long): Boolean = try {
+        val vibrator = getSystemService(Vibrator::class.java)
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            false
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(
+                VibrationEffect.createOneShot(millis, VibrationEffect.DEFAULT_AMPLITUDE)
+            )
+            true
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator.vibrate(millis)
+            true
+        }
+    } catch (_: Exception) {
+        false
     }
 
     // ---- menu lateral: biblioteca de comandos -----------------------------------
@@ -1955,6 +2631,27 @@ open class MainActivity : AppCompatActivity() {
         )
         drawer.addView(header)
 
+        // Alternância do menu lateral: Biblioteca | ⚡ Ações personalizadas.
+        // A home continua limpa; criar ação mora aqui dentro.
+        val toggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        drawerLibraryButton = actionButton("📚 Biblioteca", accent = true).apply {
+            setOnClickListener { showDrawerPane(actions = false) }
+        }
+        toggleRow.addView(drawerLibraryButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        drawerActionsButton = actionButton("⚡ Ações").apply {
+            setOnClickListener { showDrawerPane(actions = true) }
+        }
+        toggleRow.addView(drawerActionsButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { leftMargin = dp(8) })
+        drawer.addView(toggleRow)
+
+        val libraryPane = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        this.libraryPane = libraryPane
         librarySearchInput = textField("Buscar comando…").apply {
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -1964,14 +2661,14 @@ open class MainActivity : AppCompatActivity() {
                 }
             })
         }
-        drawer.addView(
+        libraryPane.addView(
             librarySearchInput,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(14) }
         )
-        drawer.addView(label(
+        libraryPane.addView(label(
             "✅ funciona  •  🔐 precisa ligar algo  •  ⏳ planejado  •  ⛔ Android não deixa direto",
             11f, COLOR_MUTED
         ).apply { setPadding(0, dp(10), 0, dp(4)) })
@@ -1979,14 +2676,45 @@ open class MainActivity : AppCompatActivity() {
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         libraryContainer = container
         val scroll = ScrollView(this).apply { addView(container) }
-        drawer.addView(
+        libraryPane.addView(
             scroll,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             )
         )
+        drawer.addView(
+            libraryPane,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+
+        val actionsPane = buildActionsPane()
+        this.actionsPane = actionsPane
+        actionsPane.visibility = View.GONE
+        drawer.addView(
+            actionsPane,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
         renderLibrary("")
+        renderCustomActions()
         return drawer
+    }
+
+    private fun showDrawerPane(actions: Boolean) {
+        libraryPane?.visibility = if (actions) View.GONE else View.VISIBLE
+        actionsPane?.visibility = if (actions) View.VISIBLE else View.GONE
+        drawerLibraryButton?.apply {
+            background = roundedBg(if (actions) COLOR_SURFACE_ALT else COLOR_ACCENT, 12)
+            setTextColor(if (actions) COLOR_TEXT else Color.parseColor("#06251F"))
+        }
+        drawerActionsButton?.apply {
+            background = roundedBg(if (actions) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
+            setTextColor(if (actions) Color.parseColor("#06251F") else COLOR_TEXT)
+        }
+        if (actions) renderCustomActions()
     }
 
     private fun openDrawer() {
@@ -2406,10 +3134,10 @@ open class MainActivity : AppCompatActivity() {
         record: Boolean = true,
         heard: String = lastHeard
     ) {
-        if (routineCollecting && record) {
-            // Passo de rotina: guarda o resultado, mostra progresso e não
-            // fala — só o resumo final é falado.
-            routineStepResults.add(text)
+        if (responseCollectors.isNotEmpty() && record) {
+            // Passo de rotina/ação: guarda o resultado, mostra progresso e
+            // não fala — só o resumo final é falado.
+            responseCollectors.last().add(text)
             runOnUiThread {
                 if (::responseView.isInitialized) responseView.text = text
             }
@@ -2515,6 +3243,15 @@ open class MainActivity : AppCompatActivity() {
                 executeCommand(learned.actionPhrase)
                 return
             }
+        }
+        // Ação personalizada pelo nome falado ("hora de focar",
+        // "ação hora de focar"). Nome de ação não pode ser comando
+        // conhecido (o editor barra), então não esconde comando nenhum.
+        NexaCustomActionStore.findBySpokenName(customActions, raw)?.let { action ->
+            NexaMemoryStore.setLastTask(this, "ação ${action.name}")
+            // Dentro de rotina/ação, entra como aninhada em vez de recusar.
+            runCustomAction(action, depth = if (activeExecutions > 0) 1 else 0)
+            return
         }
         val parsedCommand = CommandParser.parse(raw)
         updateContext(parsedCommand)
@@ -2787,7 +3524,8 @@ open class MainActivity : AppCompatActivity() {
             .filter { !it.template && it.phrase != null }
             .map { it.phrase!! }
             .distinct() +
-            routines.map { "rotina ${it.name}" }
+            routines.map { "rotina ${it.name}" } +
+            customActions.map { it.name }
         if (actions.isEmpty()) {
             respond("Não achei ações da biblioteca para associar.", record = false)
             return
@@ -3050,6 +3788,7 @@ open class MainActivity : AppCompatActivity() {
         • Sistema: “quanto espaço livre”, “informações do aparelho”, “quais sensores”, “abre as permissões”.
         • Com acessibilidade ligada: segurar volume acorda o Nexa; “volta”, “tela inicial”, “aplicativos recentes”, “abre as notificações”, “configurações rápidas”, “captura a tela”, “bloqueia a tela”, “divide a tela”.
         • Com acesso a notificações ligado: “lê as notificações”, “limpa as notificações”, “abre a última notificação”.
+        • Ações personalizadas: monte as suas no menu lateral (⚡ Ações) com blocos como “falar: olá”, “abrir app: WhatsApp”, “esperar: 2”; depois é só falar o nome da ação.
     """.trimIndent()
 
     // ---- abrir app pelo nome ------------------------------------------------

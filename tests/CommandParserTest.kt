@@ -640,4 +640,136 @@ class CommandParserTest {
         // Regressão: "pausa" sozinho continua sendo da TV.
         assertTrue(parse("pausa") !is NexaCommand.MediaControl)
     }
+
+    @Test
+    fun acoesPersonalizadasParseDeBlocos() {
+        fun block(line: String) = NexaActionBlocks.parse(line).block
+        assertEquals(
+            NexaActionBlock.OpenApp("WhatsApp"), block("abrir app: WhatsApp")
+        )
+        assertEquals(
+            NexaActionBlock.OpenLink("https://exemplo.com"),
+            block("abrir site: exemplo.com")
+        )
+        assertEquals(
+            NexaActionBlock.OpenLink("http://192.168.0.10/ligar"),
+            block("abrir link: http://192.168.0.10/ligar")
+        )
+        assertEquals(
+            NexaActionBlock.HttpCall("https://exemplo.com/status", null),
+            block("chamar endereço: https://exemplo.com/status")
+        )
+        assertEquals(
+            NexaActionBlock.HttpCall("https://exemplo.com/ligar", "{\"on\":true}"),
+            block("post: https://exemplo.com/ligar | {\"on\":true}")
+        )
+        assertEquals(
+            NexaActionBlock.HttpCall("https://exemplo.com/ligar", "ligar"),
+            block("post https://exemplo.com/ligar | ligar")
+        )
+        assertEquals(NexaActionBlock.Wait(2.0), block("esperar: 2"))
+        assertEquals(NexaActionBlock.Wait(2.5), block("esperar: 2,5 segundos"))
+        assertEquals(
+            NexaActionBlock.Speak("Hora de focar."), block("falar: Hora de focar.")
+        )
+        assertEquals(NexaActionBlock.Vibrate(300L), block("vibrar"))
+        assertEquals(NexaActionBlock.Flashlight(true), block("lanterna: ligar"))
+        assertEquals(NexaActionBlock.Flashlight(false), block("lanterna: desligar"))
+        assertEquals(NexaActionBlock.MediaVolume(30), block("volume mídia: 30"))
+        assertEquals(NexaActionBlock.Brightness(60), block("brilho: 60"))
+        assertEquals(
+            NexaActionBlock.Command("liga a TV"), block("comando: liga a TV")
+        )
+        assertEquals(
+            NexaActionBlock.Routine("modo cinema"), block("rotina: modo cinema")
+        )
+        assertEquals(NexaActionBlock.Global("back"), block("voltar"))
+        assertEquals(NexaActionBlock.Global("home"), block("início"))
+        assertEquals(NexaActionBlock.Global("recents"), block("recentes"))
+        assertEquals(
+            NexaActionBlock.Global("notifications"), block("notificações")
+        )
+    }
+
+    @Test
+    fun acoesPersonalizadasRejeitaBlocoInvalido() {
+        fun error(line: String) = NexaActionBlocks.parse(line).error
+        assertTrue(error("bloco inventado: oi") != null)
+        assertTrue(error("falar:") != null)
+        assertTrue(error("abrir app:") != null)
+        assertTrue(error("volume mídia: 150") != null)
+        assertTrue(error("brilho: -5") != null)
+        assertTrue(error("esperar: 9999") != null)
+        assertTrue(error("esperar: logo") != null)
+        assertTrue(error("lanterna: piscar") != null)
+        // Esquemas perigosos não entram.
+        assertTrue(error("abrir site: file:///etc/passwd") != null)
+        assertTrue(error("abrir link: javascript:alert(1)") != null)
+        assertTrue(error("chamar endereço: intent://x") != null)
+        // validate junta erros com número da linha.
+        val errors = NexaActionBlocks.validate(
+            listOf("falar: oi", "volume mídia: 200", "vibrar")
+        )
+        assertEquals(1, errors.size)
+        assertTrue(errors[0].startsWith("linha 2"))
+        assertTrue(NexaActionBlocks.validate(emptyList()).isNotEmpty())
+        assertTrue(
+            NexaActionBlocks.validate(
+                NexaCustomActionStore.defaultActions()[0].steps
+            ).isEmpty()
+        )
+    }
+
+    @Test
+    fun acoesPersonalizadasSerializacaoEJson() {
+        val actions = listOf(
+            NexaCustomAction(
+                "acao-1", "hora de focar",
+                listOf("falar: Olá | \"mundo\"", "esperar: 2"), builtin = true
+            ),
+            NexaCustomAction(
+                "acao-2", "preparar o celular", listOf("vibrar")
+            )
+        )
+        assertEquals(
+            actions,
+            NexaCustomActionStore.decode(NexaCustomActionStore.encode(actions))
+        )
+        // Nome falado com/sem "ação", sem acento/caixa.
+        assertEquals(
+            actions[0],
+            NexaCustomActionStore.findBySpokenName(actions, "HORA DE FOCAR")
+        )
+        assertEquals(
+            actions[0],
+            NexaCustomActionStore.findBySpokenName(actions, "ação hora de focar")
+        )
+        assertEquals(
+            null,
+            NexaCustomActionStore.findBySpokenName(actions, "outra coisa")
+        )
+        // Exportar -> importar volta igual (nome + passos).
+        val json = NexaCustomActionStore.exportJson(actions[0])
+        val imported = NexaCustomActionStore.importJson(json)
+        assertEquals(actions[0].name to actions[0].steps, imported)
+        // Importa também name/steps e passos como texto.
+        assertEquals(
+            "oi" to listOf("falar: olá", "vibrar"),
+            NexaCustomActionStore.importJson(
+                "{\"name\": \"oi\", \"steps\": \"falar: olá\\nvibrar\"}"
+            )
+        )
+        assertEquals(null, NexaCustomActionStore.importJson("não é json"))
+        assertEquals(null, NexaCustomActionStore.importJson("{\"nome\": \"x\"}"))
+        // Resposta HTTP: limpa HTML e corta.
+        assertEquals(
+            "Luz ligada & pronta",
+            NexaActionHttp.cleanResponseText(
+                "<html><body><b>Luz</b> ligada &amp; pronta</body></html>"
+            )
+        )
+        assertTrue(
+            NexaActionHttp.cleanResponseText("a".repeat(500)).length <= 281
+        )
+    }
 }

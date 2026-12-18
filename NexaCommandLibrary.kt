@@ -221,6 +221,16 @@ object NexaCommandLibrary {
                     )
                 ),
                 NexaLibrarySubcategory(
+                    "Ações personalizadas",
+                    listOf(
+                        ok("Hora de focar (exemplo)", "hora de focar", "Exemplo editável em ☰ › ⚡ Ações"),
+                        ok("Preparar o celular (exemplo)", "preparar o celular", "Exemplo editável em ☰ › ⚡ Ações"),
+                        model("Executar ação própria", "ação ", "Complete com o nome criado em ☰ › ⚡ Ações; ou fale só o nome"),
+                        ok("Criar ação com blocos", "ajuda", "Menu lateral ☰ › ⚡ Ações: falar, abrir app/site, chamar endereço, post, esperar, vibrar, lanterna, volume mídia, brilho, comando, rotina, voltar/início/recentes/notificações"),
+                        ok("Exportar/importar ação", "ajuda", "JSON de copiar e colar, em ☰ › ⚡ Ações")
+                    )
+                ),
+                NexaLibrarySubcategory(
                     "Memória e aprendizado",
                     listOf(
                         model("Guardar na memória", "lembra que ", "Ex.: lembra que meu nome é Fernando"),

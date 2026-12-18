@@ -6,8 +6,23 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
-## Estado (v7 — música, memória, aprendizado, voz e gatilhos)
+## Estado (v8 — ações personalizadas com blocos)
 
+- ✅ **Ações personalizadas montáveis no APK** (menu lateral ☰ ›
+  ⚡ Ações; home continua limpa): criar/editar/excluir ação com nome =
+  frase de voz que dispara e passos um por linha no formato
+  `bloco: valor` — `abrir app`, `abrir site/link`, `chamar endereço`
+  (HTTP GET, fala a resposta curta), `post <url> | <corpo>`, `esperar`,
+  `falar`, `vibrar`, `lanterna ligar/desligar`, `volume mídia`,
+  `brilho`, `comando` (qualquer frase do Nexa), `rotina`, `voltar`,
+  `início`, `recentes`, `notificações` (acessibilidade). Execução em
+  sequência com progresso; passo que falhar é reportado e não cancela
+  os seguintes. Dispara por voz pelo nome, por toque, como passo de
+  rotina e como destino do aprendizado ("quando eu disser X, faça
+  <ação>"). Persistência local, exportar/importar JSON de copiar e
+  colar, dois exemplos prontos editáveis ("hora de focar" e
+  "preparar o celular"). Só blocos simples e seguros: sem código
+  arbitrário, só http/https.
 - ✅ **Música dos arquivos do aparelho**: "toca música", "toca
   <nome/artista>" e "minhas músicas" reproduzem os arquivos de áudio
   do aparelho (MediaStore) no player interno do Nexa, com fila e
@@ -116,6 +131,8 @@ Arquivos na raiz do repositório:
 | `CommandParser.kt` | Interpreta a frase em pt-BR e vira um comando |
 | `NexaCommandLibrary.kt` | Catálogo da biblioteca de comandos (menu lateral) |
 | `NexaRoutines.kt` | Rotinas/modos, agendamento (AlarmManager) e receptor de boot |
+| `NexaCustomActions.kt` | Ações personalizadas com blocos: parse, persistência, JSON, HTTP |
+| `NexaMusic.kt` / `NexaMemory.kt` | Player dos arquivos do aparelho / memória, aprendizado e gatilhos |
 | `TvProtocol.kt` / `TvClient.kt` | Protocolo e cliente da TV (reaproveitados do Teclado Barra Pro) |
 | `NexaWidget.kt` | Widget + tile de Configurações rápidas |
 | `NexaAccessibilityService.kt` | Acessibilidade opcional: segurar volume + ações globais |

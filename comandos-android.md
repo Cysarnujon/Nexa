@@ -164,8 +164,8 @@ Legenda:
 | Rotinas e sequências | ✅ | Aba Rotinas: "modo cinema" (TV + Netflix + volume 20 + brilho 20 + não perturbe), "modo trabalho", "modo dormir", "desligar equipamentos"; passos em sequência, falha não cancela os outros |
 | Criar/editar rotina própria | ✅ | Editor na aba Rotinas (passos digitados ou da biblioteca); falar o nome executa |
 | Executar em horário programado | ✅ | AlarmManager na aba Rotinas ou por voz ("todo dia às 23h modo dormir"); sobrevive a reinício (BOOT_COMPLETED); horário exato pede permissão no Android 12+, senão janela de até 10 min |
-| Gatilhos (Wi-Fi, Bluetooth, abrir app) | ⏳ | Fase seguinte |
-| Atalhos e regras condicionais | ⏳ | Fase seguinte; frases não entendidas já ficam guardadas para virar regra |
+| Gatilhos (fone, Wi-Fi, Bluetooth, abrir app) | 🔐 | Aba Rotinas; precisa acessibilidade ligada |
+| Atalhos e regras condicionais | ✅ parcial | Frase ensinada + ações personalizadas com blocos (seção 15); condição "se… então…" ainda não |
 
 ## 13. Avançados
 
@@ -199,3 +199,35 @@ voltar, pausar/continuar — por voz, com pareamento próprio do Nexa.
 | Abrir site pelo endereço | ✅ | "abre o site exemplo.com" |
 | WhatsApp por voz | ✅ | Confirmação falada; abre conversa pronta, envio é toque seu |
 | Fechar aplicativo | 🔐 | Sai para a tela inicial; Android não fecha outro app de vez |
+
+## 15. Ações personalizadas (blocos montáveis no APK)
+
+Menu lateral ☰ › ⚡ **Ações**: criar/editar/excluir ação com nome = frase
+de voz e passos um por linha no formato `bloco: valor`. Falar o nome
+executa; também dá para tocar em Executar, usar como passo de rotina
+(passo = nome da ação) e ensinar outra frase para ela. Exportar/importar
+como JSON de copiar e colar. Dois exemplos prontos e editáveis:
+"hora de focar" e "preparar o celular".
+
+| Bloco | Exemplo | Observação |
+| --- | --- | --- |
+| Falar | `falar: Hora de focar.` | Voz do Nexa |
+| Abrir app | `abrir app: WhatsApp` | Pelo nome, como o comando de voz |
+| Abrir site/link | `abrir site: https://exemplo.com` | Só http/https |
+| Chamar endereço (GET) | `chamar endereço: https://exemplo.com/status` | Fala a resposta curta (sem HTML, cortada) |
+| POST | `post: https://exemplo.com/ligar \| {"on":true}` | Corpo opcional depois do `\|`; sem cabeçalhos/autenticação |
+| Esperar | `esperar: 2` | Segundos, até 120 |
+| Vibrar | `vibrar` | Opcional: `vibrar: 500` (ms, até 2000) |
+| Lanterna | `lanterna: ligar` / `lanterna: desligar` | |
+| Volume mídia | `volume mídia: 30` | 0 a 100 |
+| Brilho | `brilho: 60` | 0 a 100; 🔐 permissão especial uma vez |
+| Comando | `comando: liga a TV` | Qualquer frase que o Nexa já entende |
+| Rotina | `rotina: modo cinema` | Espera a rotina terminar |
+| Voltar/início/recentes/notificações | `voltar` | 🔐 acessibilidade ligada |
+
+Execução em sequência com progresso; passo que falhar é reportado no
+resumo e não cancela os seguintes. Aninhamento ação↔rotina↔comando tem
+limite (3 níveis) para não entrar em laço. Só blocos simples e seguros:
+nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
+`javascript:` são recusados.
+
