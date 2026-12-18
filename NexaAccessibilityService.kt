@@ -2,10 +2,17 @@ package com.nexus.nexa
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
@@ -15,12 +22,15 @@ import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Serviço de Acessibilidade opcional do Nexa (fase seguinte).
  *
  * O que ele faz, e só isso:
- * 1. Segurar volume + ou − por ~600 ms (tela ligada, qualquer app) abre o
+ * 1. Segurar volume + ou − por ~550 ms (tela ligada, qualquer app) acorda o
  *    Nexa já ouvindo. Toque curto NÃO é engolido: o evento passa para o
  *    sistema e o volume ajusta normalmente. Se segurar, os eventos de
  *    repetição são engolidos para o volume não ficar subindo/descendo.
@@ -29,7 +39,18 @@ import java.lang.ref.WeakReference
  *    dividir tela) via [performGlobalAction].
  *
  * O que ele NÃO faz: não lê o conteúdo da tela
- * (`canRetrieveWindowContent=false` na configuração), não grava nada.
+ * (`canRetrieveWindowContent=false` na configuração), não grava nada além
+ * do diagnóstico abaixo.
+ *
+ * Diagnóstico do segurar-volume (aparelho do Fernando: serviços ligados,
+ * mas segurar volume não acordava): cada etapa grava horário/resultado nas
+ * prefs "nexa" e a MainActivity mostra na seção "Acessibilidade e
+ * notificações". Ao detectar o gesto, vibra DUAS vezes imediatamente,
+ * antes de tentar abrir qualquer tela — se vibrar e não abrir, o problema
+ * é abertura em segundo plano; se nem vibrar, a tecla não está chegando
+ * ao serviço. A abertura é em camadas: activity trampolim transparente
+ * ([NexaWakeActivity]) e, se o Nexa não vier para a frente em ~1 s,
+ * notificação de alta prioridade com full-screen intent (tocável).
  *
  * Limitação honesta: com a tela apagada o Android não entrega teclas de
  * volume a aplicativo comum (nem com acessibilidade), então segurar volume
@@ -39,7 +60,23 @@ class NexaAccessibilityService : AccessibilityService() {
 
     companion object {
         /** Tempo segurando volume para acordar o Nexa. */
-        const val HOLD_MS = 600L
+        const val HOLD_MS = 550L
+
+        // Mesmas prefs da MainActivity.
+        const val PREFS_NAME = "nexa"
+        const val KEY_DIAG_SERVICE_CONNECTED_AT = "diag_service_connected_at"
+        const val KEY_DIAG_LAST_KEY_AT = "diag_last_volume_key_at"
+        const val KEY_DIAG_LAST_KEY_NAME = "diag_last_volume_key_name"
+        const val KEY_DIAG_LAST_HOLD_AT = "diag_last_hold_at"
+        const val KEY_DIAG_LAST_BUTTON_AT = "diag_last_accessibility_button_at"
+        const val KEY_DIAG_LAST_WAKE_AT = "diag_last_wake_attempt_at"
+        const val KEY_DIAG_LAST_WAKE_RESULT = "diag_last_wake_result"
+        const val KEY_MAIN_FOREGROUND = "diag_main_foreground"
+        const val KEY_MAIN_RESUMED_AT = "diag_main_resumed_at"
+
+        private const val WAKE_CHANNEL_ID = "nexa_acordar"
+        private const val WAKE_NOTIFICATION_ID = 4201
+        private const val VERIFY_FOREGROUND_MS = 1000L
 
         // Canal Activity -> serviço: referência fraca, sem vazar contexto.
         @Volatile
@@ -68,6 +105,178 @@ class NexaAccessibilityService : AccessibilityService() {
                     component.className == mine.className
             }
         }
+
+        /** Grava diagnóstico (commit: precisa sobreviver e ser lido já). */
+        fun logDiag(context: Context, key: String, value: Any) {
+            try {
+                val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                when (value) {
+                    is Long -> editor.putLong(key, value)
+                    is Boolean -> editor.putBoolean(key, value)
+                    else -> editor.putString(key, value.toString())
+                }
+                editor.commit()
+            } catch (_: Exception) {
+                // Diagnóstico nunca pode derrubar o serviço.
+            }
+        }
+
+        private fun formatTime(millis: Long): String =
+            if (millis <= 0L) "nunca"
+            else SimpleDateFormat("HH:mm:ss", Locale("pt", "BR")).format(Date(millis))
+
+        /** Texto do diagnóstico exibido na MainActivity. */
+        fun diagnosticText(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val connectedAt = prefs.getLong(KEY_DIAG_SERVICE_CONNECTED_AT, 0L)
+            val lastKeyAt = prefs.getLong(KEY_DIAG_LAST_KEY_AT, 0L)
+            val lastKeyName = prefs.getString(KEY_DIAG_LAST_KEY_NAME, null)
+            val lastHoldAt = prefs.getLong(KEY_DIAG_LAST_HOLD_AT, 0L)
+            val lastButtonAt = prefs.getLong(KEY_DIAG_LAST_BUTTON_AT, 0L)
+            val lastWakeAt = prefs.getLong(KEY_DIAG_LAST_WAKE_AT, 0L)
+            val lastWakeResult = prefs.getString(KEY_DIAG_LAST_WAKE_RESULT, null)
+            return buildString {
+                append("Diagnóstico do segurar volume:\n")
+                append("• Serviço conectado: ")
+                append(if (isRunning()) "sim, agora" else "não agora")
+                append(" (última conexão: ").append(formatTime(connectedAt)).append(")\n")
+                append("• Última tecla de volume vista pelo serviço: ")
+                append(formatTime(lastKeyAt))
+                if (lastKeyName != null) append(" (").append(lastKeyName).append(")")
+                append("\n")
+                append("• Último segurar volume detectado: ")
+                append(if (lastHoldAt <= 0L) "nunca detectado" else formatTime(lastHoldAt))
+                append("\n")
+                append("• Último toque no botão flutuante: ")
+                append(if (lastButtonAt <= 0L) "nunca" else formatTime(lastButtonAt))
+                append("\n")
+                append("• Última tentativa de abertura: ").append(formatTime(lastWakeAt))
+                if (lastWakeResult != null) append(" — ").append(lastWakeResult)
+            }
+        }
+        fun verifyForegroundOrNotify(context: Context, attemptAt: Long) {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val foreground = prefs.getBoolean(KEY_MAIN_FOREGROUND, false)
+                val resumedAt = prefs.getLong(KEY_MAIN_RESUMED_AT, 0L)
+                if (foreground || resumedAt >= attemptAt) {
+                    logDiag(context, KEY_DIAG_LAST_WAKE_RESULT, "Nexa veio para a frente ✅")
+                    return
+                }
+                postWakeNotification(context)
+            } catch (e: Exception) {
+                logDiag(
+                    context, KEY_DIAG_LAST_WAKE_RESULT,
+                    "falha ao conferir/postar notificação (${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
+                )
+            }
+        }
+
+        private fun postWakeNotification(context: Context) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (manager == null) {
+                logDiag(context, KEY_DIAG_LAST_WAKE_RESULT, "sem serviço de notificações no aparelho")
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                logDiag(
+                    context, KEY_DIAG_LAST_WAKE_RESULT,
+                    "abertura barrada e sem permissão de notificação (libere nas configurações do app)"
+                )
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    WAKE_CHANNEL_ID,
+                    "Acordar o Nexa",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Aviso para falar com o Nexa ao segurar o volume"
+                }
+                manager.createNotificationChannel(channel)
+            }
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+                putExtra(MainActivity.EXTRA_LISTEN, true)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                WAKE_NOTIFICATION_ID,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, WAKE_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+            val notification = builder
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("Nexa")
+                .setContentText("Toque para falar com o Nexa")
+                .setCategory(Notification.CATEGORY_CALL)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(pendingIntent)
+                .setFullScreenIntent(pendingIntent, true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(30_000L)
+                .build()
+            try {
+                manager.notify(WAKE_NOTIFICATION_ID, notification)
+                val fullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    if (manager.canUseFullScreenIntent()) {
+                        "com tela cheia permitida"
+                    } else {
+                        "sem permissão de tela cheia (aviso tocável)"
+                    }
+                } else {
+                    "com full-screen intent"
+                }
+                logDiag(
+                    context, KEY_DIAG_LAST_WAKE_RESULT,
+                    "abertura direta não veio; notificação postada ($fullScreen)"
+                )
+            } catch (e: SecurityException) {
+                logDiag(
+                    context, KEY_DIAG_LAST_WAKE_RESULT,
+                    "notificação recusada (SecurityException: ${e.message ?: "sem detalhe"})"
+                )
+            }
+        }
+
+        /** Vibração dupla curta: confirma a DETECÇÃO do gesto, na hora. */
+        fun vibrateDouble(context: Context) {
+            try {
+                val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
+                        ?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                if (vibrator?.hasVibrator() == true) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator.vibrate(
+                            VibrationEffect.createWaveform(longArrayOf(0, 80, 60, 80), -1)
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vibrator.vibrate(longArrayOf(0, 80, 60, 80), -1)
+                    }
+                }
+            } catch (_: Exception) {
+                // Vibração é só confirmação do gesto; sem ela, segue o jogo.
+            }
+        }
+
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -80,12 +289,16 @@ class NexaAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
+        logDiag(this, KEY_DIAG_SERVICE_CONNECTED_AT, System.currentTimeMillis())
         // Garante a filtragem de teclas mesmo se o XML for alterado:
         // sem FLAG_REQUEST_FILTER_KEY_EVENTS o onKeyEvent não é chamado.
         try {
             serviceInfo?.let { info ->
                 info.flags = info.flags or
-                    AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                    AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS or
+                    // Botão flutuante de acessibilidade do sistema abre
+                    // o trampolim (accessibilityButtonTargetActivity).
+                    AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON
                 serviceInfo = info
             }
         } catch (_: Exception) {
@@ -110,6 +323,13 @@ class NexaAccessibilityService : AccessibilityService() {
         if (instanceRef?.get() === this) instanceRef = null
     }
 
+    // Botão flutuante de acessibilidade do sistema: o callback
+    // onAccessibilityButtonClicked() é API oculta (não compila contra o
+    // android.jar público). O mecanismo público é
+    // android:accessibilityButtonTargetActivity no config apontando para
+    // NexaWakeActivity — o sistema abre o trampolim ao tocar no botão
+    // flutuante, e ele acorda o Nexa já ouvindo (mesmas camadas).
+
     /** Não lemos a tela: eventos de acessibilidade são ignorados. */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
@@ -127,6 +347,11 @@ class NexaAccessibilityService : AccessibilityService() {
                 if (event.repeatCount == 0) {
                     // Toque inicial: NÃO engolir — o sistema ajusta o
                     // volume normalmente (1 passo), como sem o serviço.
+                    logDiag(this, KEY_DIAG_LAST_KEY_AT, System.currentTimeMillis())
+                    logDiag(
+                        this, KEY_DIAG_LAST_KEY_NAME,
+                        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) "volume +" else "volume −"
+                    )
                     heldKeyCode = event.keyCode
                     holdTriggered = false
                     scheduleHold(event.keyCode)
@@ -135,6 +360,22 @@ class NexaAccessibilityService : AccessibilityService() {
                     // Repetição de tecla segurada: engolir para o volume
                     // não ficar repetindo enquanto o Fernando segura.
                     // (Segurar vira o gesto de acordar o Nexa.)
+                    // Se o DOWN inicial não chegou (alguns aparelhos só
+                    // entregam as repetições), adota a tecla agora e
+                    // começa a contar o tempo daqui.
+                    if (heldKeyCode == KeyEvent.KEYCODE_UNKNOWN && !holdTriggered) {
+                        logDiag(this, KEY_DIAG_LAST_KEY_AT, System.currentTimeMillis())
+                        logDiag(
+                            this, KEY_DIAG_LAST_KEY_NAME,
+                            if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                                "volume + (só repetição)"
+                            } else {
+                                "volume − (só repetição)"
+                            }
+                        )
+                        heldKeyCode = event.keyCode
+                        scheduleHold(event.keyCode)
+                    }
                     true
                 }
             }
@@ -153,7 +394,7 @@ class NexaAccessibilityService : AccessibilityService() {
         val runnable = Runnable {
             if (heldKeyCode == keyCode && !holdTriggered) {
                 holdTriggered = true
-                wakeNexa()
+                onHoldDetected()
             }
         }
         holdRunnable = runnable
@@ -171,47 +412,51 @@ class NexaAccessibilityService : AccessibilityService() {
         holdTriggered = false
     }
 
-    /** Abre o Nexa já ouvindo (mesmo caminho do widget/tile). */
+    /**
+     * Gesto detectado: vibra DUAS vezes na hora (antes de abrir qualquer
+     * tela) e registra. Se o Fernando sentir a vibração dupla e o Nexa
+     * não abrir, a tecla chega e o problema é abertura em segundo plano.
+     */
+    private fun onHoldDetected() {
+        logDiag(this, KEY_DIAG_LAST_HOLD_AT, System.currentTimeMillis())
+        vibrateDouble(this)
+        wakeNexa()
+    }
+
+    /**
+     * Abertura em camadas:
+     * 1. Activity trampolim transparente ([NexaWakeActivity]), que abre a
+     *    MainActivity já ouvindo e se fecha. Serviço de acessibilidade +
+     *    trampolim passa em aparelhos que barram startActivity direto do
+     *    serviço (ColorOS/realme costuma barrar).
+     * 2. Se em ~1 s a MainActivity não estiver em primeiro plano,
+     *    notificação de alta prioridade com full-screen intent: com a tela
+     *    desbloqueada vira aviso tocável no topo; bloqueada, pode abrir
+     *    direto (Android 14+ pode exigir permissão de tela cheia, aí
+     *    continua tocável). Nunca fica sem caminho.
+     */
     private fun wakeNexa() {
-        vibrateShort()
+        val attemptAt = System.currentTimeMillis()
+        logDiag(this, KEY_DIAG_LAST_WAKE_AT, attemptAt)
         try {
-            val intent = Intent(this, MainActivity::class.java).apply {
+            val trampoline = Intent(this, NexaWakeActivity::class.java).apply {
+                putExtra(NexaWakeActivity.EXTRA_ORIGIN, "volume")
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
                 )
-                putExtra(MainActivity.EXTRA_LISTEN, true)
             }
-            startActivity(intent)
-        } catch (_: Exception) {
-            // Alguns aparelhos restringem abrir tela de serviço em segundo
-            // plano; nesse caso o widget/tile continuam sendo o caminho.
+            startActivity(trampoline)
+            logDiag(this, KEY_DIAG_LAST_WAKE_RESULT, "trampolim disparado, conferindo…")
+        } catch (e: Exception) {
+            logDiag(
+                this, KEY_DIAG_LAST_WAKE_RESULT,
+                "trampolim recusado (${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
+            )
         }
-    }
-
-    private fun vibrateShort() {
-        try {
-            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
-                    ?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-            if (vibrator?.hasVibrator() == true) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(
-                        VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE)
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(60)
-                }
-            }
-        } catch (_: Exception) {
-            // Vibração é só confirmação do gesto; sem ela, segue o jogo.
-        }
+        mainHandler.postDelayed({ verifyForegroundOrNotify(this, attemptAt) }, VERIFY_FOREGROUND_MS)
     }
 
     // ------------------------------------------------------ ações globais
@@ -250,5 +495,69 @@ class NexaAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             false
         }
+    }
+}
+
+/**
+ * Activity trampolim transparente: o serviço de acessibilidade abre esta
+ * telinha invisível, que abre a MainActivity já ouvindo e se fecha na
+ * hora. Declarada no manifest gerado pelo workflow (tema translúcido,
+ * sem aparecer nos recentes). Fica neste arquivo para não mudar a lista
+ * de arquivos copiados pelo workflow.
+ */
+class NexaWakeActivity : Activity() {
+
+    companion object {
+        /** "volume" quando vem do segurar-volume; ausente = botão flutuante. */
+        const val EXTRA_ORIGIN = "com.nexus.nexa.EXTRA_ORIGEM_ACORDAR"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val attemptAt = System.currentTimeMillis()
+        val fromButton = intent?.getStringExtra(EXTRA_ORIGIN) != "volume"
+        if (fromButton) {
+            // Toque no botão flutuante de acessibilidade do sistema.
+            NexaAccessibilityService.logDiag(
+                this, NexaAccessibilityService.KEY_DIAG_LAST_BUTTON_AT, attemptAt
+            )
+            NexaAccessibilityService.logDiag(
+                this, NexaAccessibilityService.KEY_DIAG_LAST_WAKE_AT, attemptAt
+            )
+            NexaAccessibilityService.vibrateDouble(this)
+        }
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+                putExtra(MainActivity.EXTRA_LISTEN, true)
+            }
+            startActivity(intent)
+            NexaAccessibilityService.logDiag(
+                this,
+                NexaAccessibilityService.KEY_DIAG_LAST_WAKE_RESULT,
+                "trampolim abriu a tela principal, conferindo…"
+            )
+        } catch (e: Exception) {
+            NexaAccessibilityService.logDiag(
+                this,
+                NexaAccessibilityService.KEY_DIAG_LAST_WAKE_RESULT,
+                "trampolim falhou (${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
+            )
+        }
+        // Mesma conferência do segurar-volume: se a tela principal não
+        // vier para a frente, posta a notificação tocável de reserva.
+        val appContext = applicationContext
+        Handler(Looper.getMainLooper()).postDelayed(
+            { NexaAccessibilityService.verifyForegroundOrNotify(appContext, attemptAt) },
+            1000L
+        )
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 }

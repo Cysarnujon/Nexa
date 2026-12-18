@@ -127,6 +127,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var forgetTvButton: Button
     private lateinit var accessibilityStatusView: TextView
     private lateinit var notificationStatusView: TextView
+    private lateinit var wakeDiagnosticView: TextView
     private lateinit var historyContainer: LinearLayout
     private lateinit var unknownContainer: LinearLayout
 
@@ -221,9 +222,24 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Marca primeiro plano para o serviço de acessibilidade saber se
+        // o segurar-volume conseguiu trazer o Nexa para a frente.
+        NexaAccessibilityService.logDiag(
+            this, NexaAccessibilityService.KEY_MAIN_FOREGROUND, true
+        )
+        NexaAccessibilityService.logDiag(
+            this, NexaAccessibilityService.KEY_MAIN_RESUMED_AT, System.currentTimeMillis()
+        )
         // Estado dos serviços relido ao voltar das telas do sistema
         // (acessibilidade / acesso a notificações).
         if (::accessibilityStatusView.isInitialized) renderServiceStatus()
+    }
+
+    override fun onPause() {
+        NexaAccessibilityService.logDiag(
+            this, NexaAccessibilityService.KEY_MAIN_FOREGROUND, false
+        )
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -464,6 +480,12 @@ class MainActivity : AppCompatActivity() {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(10) })
         root.addView(serviceButtonsRow)
+        // Diagnóstico do segurar-volume: mostra se a tecla chega ao
+        // serviço, se o gesto foi detectado e o resultado da abertura.
+        wakeDiagnosticView = label("", 13f, COLOR_MUTED).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        root.addView(wakeDiagnosticView)
 
         // ---- Histórico ------------------------------------------------------
         root.addView(sectionTitle("Histórico"))
@@ -1493,9 +1515,20 @@ class MainActivity : AppCompatActivity() {
         notificationStatusView.text =
             "Acesso a notificações: " + if (notificationsOn) "✅ ligado" else "⚪ desligado"
         notificationStatusView.setTextColor(if (notificationsOn) COLOR_ACCENT else COLOR_MUTED)
+        if (::wakeDiagnosticView.isInitialized) {
+            wakeDiagnosticView.text = NexaAccessibilityService.diagnosticText(this)
+        }
     }
 
     private fun openAccessibilitySettings() {
+        // A notificação reserva do segurar-volume precisa desta permissão
+        // (Android 13+); pede junto, uma vez, sem bloquear o caminho.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4202)
+        }
         try {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             respond(

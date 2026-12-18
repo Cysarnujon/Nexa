@@ -150,6 +150,24 @@ captura e bloqueio de tela exigem Android 9+; dividir tela depende de o
 aparelho/aplicativo aceitar. Se um comando precisar de um serviço
 desligado, o Nexa fala o motivo e abre a tela para ligar.
 
+**Botão flutuante:** se o atalho de acessibilidade do Nexa estiver
+ligado nas configurações do Android, o botão flutuante (microfone) que
+aparece na tela também acorda o Nexa já ouvindo ao tocar — mesmo caminho
+do segurar volume. Uma bolha flutuante própria (overlay "exibir sobre
+outros apps") ficou como opção futura: o botão do sistema já cumpre o
+papel sem mais uma permissão especial.
+
+**Se segurar volume não acordar:** ao detectar o gesto o Nexa vibra
+**duas vezes** na hora, antes de abrir qualquer tela. Se vibrar e não
+abrir, o aparelho está barrando a abertura em segundo plano — nesse caso
+ele tenta uma telinha trampolim transparente e, se ainda assim não vier
+para a frente, posta uma notificação "Toque para falar com o Nexa"
+(precisa da permissão de notificações liberada). Se nem vibrar, a tecla
+não está chegando ao serviço. A seção **Acessibilidade e notificações**
+mostra o diagnóstico: serviço conectado, última tecla de volume vista,
+último segurar detectado e o resultado da última tentativa de abertura —
+é esse texto que vale reportar se algo falhar.
+
 O que ele não entender entra na lista **Frases não entendidas** da tela
 — é o material para ensinar comandos novos nas próximas versões.
 
