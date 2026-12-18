@@ -268,7 +268,7 @@ object NexaCommandLibrary {
                 NexaLibrarySubcategory(
                     "Palavra de ativação e automações",
                     listOf(
-                        lock("Acordar falando Nexa", "ajuda", "Ligar na aba Acessibilidade; escuta contínua gasta bateria"),
+                        lock("Acordar falando Nexa", "ajuda", "Ligar na aba Acessibilidade; detector local e offline, sensibilidade ajustável — microfone contínuo ainda gasta bateria"),
                         lock("Automações quando/se/faça", "ajuda", "Aba Rotinas: bateria, carregador, tela, fone, Wi-Fi, Bluetooth, app + condição"),
                         lock("Casa inteligente HTTP", "ajuda", "Aba Rotinas: modelos de lâmpada/tomada e descoberta na rede local"),
                         lock("Sugestões proativas", "ajuda", "Aba Rotinas; só sugere, nunca executa sozinho")

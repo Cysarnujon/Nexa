@@ -1,6 +1,7 @@
 package com.nexus.nexa
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,131 +13,118 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
-import java.text.Normalizer
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.KeywordSpotter
+import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 
 /**
- * Palavra-chave "Nexa" (wake word) — escuta contínua OPCIONAL, desligada
- * por padrão, usando o [SpeechRecognizer] do sistema. Sem modelo próprio,
- * sem biblioteca pesada e sem gravar áudio: quem reconhece é o serviço de
- * voz do aparelho (o mesmo que a faixa inferior já usa).
+ * Palavra-chave "Nexa" (wake word) — detector LOCAL/OFFLINE com
+ * sherpa-onnx (KeywordSpotter, modelo zipformer int8 em assets/kws/),
+ * escuta OPCIONAL e desligada por padrão.
  *
- * LIMITAÇÕES HONESTAS (ler antes de ligar):
- * - Isto NÃO é um detector de palavra-chave leve de verdade (como o DSP
- *   dedicado de Alexa/Google Assistente). É o reconhecedor de fala comum
- *   reiniciando em loop: gasta bem mais bateria, pode apitar a cada
- *   reinício em alguns aparelhos/versões do app do Google e ocupa o
- *   microfone enquanto ligado (por isso pausa com o Nexa em primeiro
- *   plano e logo depois de acordar, para a faixa poder ouvir).
- * - Conforme o aparelho e a configuração do serviço de voz, o áudio pode
- *   ser processado na nuvem do Google (não forçamos offline nem online:
- *   [RecognizerIntent.EXTRA_PREFER_OFFLINE] não é definido). O Nexa em si
- *   não grava nem envia áudio nenhum; só recebe o texto reconhecido.
- * - Com a tela apagada o reconhecimento pode ficar mais lento ou ser
- *   limitado pelo fabricante (economia de bateria). A opção
- *   "pausar com a tela apagada" existe para quem prefere economizar.
+ * Como funciona: uma thread própria lê o microfone (AudioRecord 16 kHz)
+ * e alimenta o KeywordSpotter no aparelho. Nada sai do celular nesta
+ * etapa, não há loop do reconhecedor de voz do Android, não apita a
+ * cada reinício e o gasto é bem menor que o da implementação anterior
+ * (que reiniciava o SpeechRecognizer sem parar). Ainda assim microfone
+ * + CPU contínuos gastam bateria — é um modelo pequeno (3,3M) rodando
+ * numa thread, não um DSP dedicado como o de Alexa/Google Assistente.
+ *
+ * LIMITAÇÕES HONESTAS:
+ * - O modelo é de fonemas/tokens BPE de INGLÊS (gigaspeech). As formas
+ *   cadastradas são "Nexa", "hey Nexa" e "ok Nexa" (ver keywords.txt
+ *   gerado no CI); "ei Nexa" em português soa parecido com "hey Nexa" e
+ *   tende a ser pego por essa forma, mas sotaque/pronúncia podem fazer
+ *   falhar — e falso positivo é possível (TV, conversa). Por isso há
+ *   ajuste de sensibilidade (ver [NexaWakeWordConfig]) e cooldown.
+ * - O detector só reconhece a PALAVRA, não o comando. Ao detectar, a
+ *   faixa inferior abre já ouvindo ([MainActivity.EXTRA_LISTEN]) e é
+ *   ela (reconhecedor pt-BR do Android) quem ouve o resto: em
+ *   "Nexa, liga a TV" numa frase só, ele acorda na palavra e a faixa
+ *   ouve "liga a TV" — se a pessoa falar rápido demais, o começo do
+ *   comando pode se perder; falar "Nexa" e em seguida o comando
+ *   funciona melhor.
+ * - APK bem maior: biblioteca nativa do sherpa-onnx/onnxruntime
+ *   (só arm64-v8a + armeabi-v7a) + modelo (~5 MB). Os binários NÃO
+ *   ficam no repositório: o workflow baixa e injeta no build.
+ * - Com a tela apagada o fabricante pode limitar o serviço
+ *   (economia de bateria). A opção "pausar com a tela apagada" existe
+ *   para quem prefere economizar.
  * - No Android 15+, receptor de BOOT_COMPLETED não pode iniciar serviço
  *   em primeiro plano do tipo microphone: depois de reiniciar o aparelho
  *   pode ser preciso abrir o Nexa uma vez para a escuta voltar (o erro
  *   fica no diagnóstico, ver [NexaWakeWordStore.diagnostic]).
- * - Falso positivo é possível (TV, conversa, outra pessoa falando
- *   "nexa"): por isso a detecção é conservadora — só "nexa" no começo da
- *   frase, com ou sem saudação antes (ver [NexaWakeWordMatcher]).
- *
- * Ao detectar: se a pessoa disse só a palavra-chave, abre a faixa
- * inferior já ouvindo ([MainActivity.EXTRA_LISTEN]). Se disse a palavra
- * seguida de comando ("nexa, liga a TV"), abre a faixa com
- * [NexaWakeWordStore.EXTRA_WAKE_COMMAND] contendo o comando já
- * normalizado, para o integrador executar sem ouvir de novo.
  */
 
 // =======================================================================
-// Detecção pura (testável sem Android)
+// Configuração pura do detector (testável sem Android)
 // =======================================================================
 
 /**
- * Reconhece a palavra-chave no início do texto reconhecido.
- *
- * Formas aceitas (após normalizar: minúsculas, sem acento/pontuação):
- * - "nexa" / "nexa <comando>"
- * - "ei nexa", "oi nexa", "ola nexa", "ok nexa", "okay nexa",
- *   "hey nexa", "e ai nexa" — com ou sem comando depois.
- *
- * Erros comuns do reconhecedor: "necha" só é aceito depois de saudação
- * ("oi necha"), porque sozinho é ambíguo demais. "nessa" NÃO é aceito em
- * hipótese alguma: é palavra comum do português ("nessa casa", "nessa
- * hora") e viraria falso positivo o tempo todo. "nexo"/"next" também
- * não. Melhor perder um acordar de vez em quando do que acordar sozinho.
- *
- * A palavra precisa estar no COMEÇO da frase: "liga a tv nexa" não
- * acorda. Isso também evita acordar com a própria resposta falada que
- * cite o nome no meio da frase.
+ * Caminhos dos arquivos do modelo em assets, palavras-chave e os níveis
+ * de sensibilidade. O keywords.txt de verdade é escrito pelo workflow
+ * de build a partir destas mesmas linhas ([KEYWORD_LINES]); se mudar
+ * aqui, mude lá também (e vice-versa).
  */
-object NexaWakeWordMatcher {
+object NexaWakeWordConfig {
 
-    private val GREETINGS = setOf("ei", "oi", "ola", "ok", "okay", "hey")
-    private val WAKE_WORDS = setOf("nexa")
-    private val WAKE_AFTER_GREETING = setOf("nexa", "necha")
-
-    /** Minúsculas, sem acentos, pontuação vira espaço, espaços únicos. */
-    fun normalize(text: String): String {
-        val withoutAccents = Normalizer.normalize(text, Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
-        val sb = StringBuilder(withoutAccents.length)
-        for (ch in withoutAccents.lowercase()) {
-            sb.append(if (ch.isLetterOrDigit()) ch else ' ')
-        }
-        return sb.toString().split(' ').filter { it.isNotEmpty() }.joinToString(" ")
-    }
+    const val ASSETS_DIR = "kws"
+    const val ENCODER = "$ASSETS_DIR/encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+    const val DECODER = "$ASSETS_DIR/decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+    const val JOINER = "$ASSETS_DIR/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+    const val TOKENS = "$ASSETS_DIR/tokens.txt"
+    const val KEYWORDS_FILE = "$ASSETS_DIR/keywords.txt"
 
     /**
-     * Extrai o comando depois da palavra-chave.
-     * Retorna null se não acordou; "" se disse só a palavra-chave;
-     * senão o comando normalizado (ex.: "nexa, liga a TV!" -> "liga a tv").
+     * Uma palavra por linha, tokens BPE do modelo separados por espaço
+     * e rótulo após '@' (é o rótulo que o detector devolve e que vai
+     * para o diagnóstico). Tokens conferidos no tokens.txt do modelo:
+     * "▁NE"=304, "X"=193, "A"=25, "▁HE"=49, "Y"=17, "▁O"=132, "K"=54.
+     * "Ei Nexa" (pt) soa parecido com "hey Nexa": é essa linha que
+     * tende a pegar a saudação em português.
      */
-    fun extractCommand(text: String?): String? {
-        val tokens = normalize(text.orEmpty()).split(' ').filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return null
-        val wakeEnd = when {
-            tokens[0] in WAKE_WORDS -> 1
-            tokens.size >= 2 && tokens[0] in GREETINGS &&
-                tokens[1] in WAKE_AFTER_GREETING -> 2
-            tokens.size >= 3 && tokens[0] == "e" && tokens[1] == "ai" &&
-                tokens[2] in WAKE_AFTER_GREETING -> 3
-            else -> return null
-        }
-        var rest = tokens.drop(wakeEnd)
-        // "nexa nexa liga a tv": repetição da palavra não é comando.
-        while (rest.isNotEmpty() && rest[0] in WAKE_WORDS) rest = rest.drop(1)
-        // "nexa, por favor, liga a tv": cortesia não é comando.
-        if (rest.size >= 2 && rest[0] == "por" && rest[1] == "favor") {
-            rest = rest.drop(2)
-        }
-        return rest.joinToString(" ")
+    val KEYWORD_LINES = listOf(
+        "▁NE X A @NEXA",
+        "▁HE Y ▁NE X A @HEY_NEXA",
+        "▁O K ▁NE X A @OK_NEXA"
+    )
+
+    const val KEYWORDS_SCORE = 1.5f
+
+    // Sensibilidade: 0 = baixa (menos falso positivo, pode não acordar),
+    // 1 = normal (padrão), 2 = alta (acorda mais fácil, mais falso
+    // positivo). Mapeia para keywordsThreshold do sherpa-onnx: MENOR
+    // threshold = MAIS sensível.
+    const val SENSITIVITY_LOW = 0
+    const val SENSITIVITY_NORMAL = 1
+    const val SENSITIVITY_HIGH = 2
+    const val DEFAULT_SENSITIVITY = SENSITIVITY_NORMAL
+
+    val SENSITIVITY_LABELS = listOf("Baixa", "Normal", "Alta")
+
+    fun normalizeSensitivity(level: Int): Int =
+        level.coerceIn(SENSITIVITY_LOW, SENSITIVITY_HIGH)
+
+    fun thresholdFor(level: Int): Float = when (normalizeSensitivity(level)) {
+        SENSITIVITY_LOW -> 0.35f
+        SENSITIVITY_HIGH -> 0.15f
+        else -> 0.25f
     }
 
-    /** true se o texto é só a palavra-chave (com ou sem saudação). */
-    fun isWakeOnly(text: String?): Boolean = extractCommand(text) == ""
-
-    /**
-     * Primeiro candidato (na ordem de confiança do reconhecedor) que
-     * contém a palavra-chave; null se nenhum contém.
-     */
-    fun matchAny(candidates: List<String>): String? {
-        for (candidate in candidates) {
-            extractCommand(candidate)?.let { return it }
-        }
-        return null
-    }
+    fun sensitivityLabel(level: Int): String =
+        SENSITIVITY_LABELS[normalizeSensitivity(level)]
 }
 
 // =======================================================================
@@ -152,16 +140,17 @@ object NexaWakeWordStore {
 
     /**
      * Extra String para a faixa inferior: comando já ouvido depois da
-     * palavra-chave, normalizado (ex.: "liga a tv"). Quando presente, o
-     * integrador deve executar o comando SEM começar a ouvir (ver
-     * relatório de integração) e remover o extra após consumir, como já
-     * faz com [MainActivity.EXTRA_ROUTINE_ID].
+     * palavra-chave. Mantido por compatibilidade com quem já consome
+     * (MainActivity.handleWakeCommandExtra), mas o detector local só
+     * reconhece a palavra e NÃO envia mais este extra: ele abre a faixa
+     * com [MainActivity.EXTRA_LISTEN] e a faixa ouve o comando.
      */
     const val EXTRA_WAKE_COMMAND = "com.nexus.nexa.EXTRA_COMANDO_PALAVRA_CHAVE"
 
     private const val PREFS = "nexa"
     private const val KEY_ENABLED = "palavra_chave_ativada"
     private const val KEY_PAUSE_SCREEN_OFF = "palavra_chave_pausar_tela_apagada"
+    private const val KEY_SENSITIVITY = "palavra_chave_sensibilidade"
     private const val KEY_LAST_HEARD = "palavra_chave_ultimo_ouvido"
     private const val KEY_LAST_HEARD_AT = "palavra_chave_ultimo_ouvido_em"
     private const val KEY_LAST_TRIGGER_AT = "palavra_chave_ultimo_disparo_em"
@@ -190,12 +179,43 @@ object NexaWakeWordStore {
         prefs(context).edit().putBoolean(KEY_PAUSE_SCREEN_OFF, pause).apply()
     }
 
-    /** Último texto final reconhecido (truncado), só no aparelho. */
-    fun lastHeard(context: Context): String? =
+    /**
+     * Sensibilidade do detector: 0 baixa, 1 normal (padrão), 2 alta
+     * (ver [NexaWakeWordConfig.thresholdFor]). Para aplicar na hora com
+     * o serviço rodando, chame [refresh] — o serviço recria o
+     * KeywordSpotter com o novo threshold.
+     */
+    fun sensitivity(context: Context): Int =
+        NexaWakeWordConfig.normalizeSensitivity(
+            prefs(context).getInt(
+                KEY_SENSITIVITY, NexaWakeWordConfig.DEFAULT_SENSITIVITY
+            )
+        )
+
+    fun setSensitivity(context: Context, level: Int) {
+        prefs(context).edit()
+            .putInt(KEY_SENSITIVITY, NexaWakeWordConfig.normalizeSensitivity(level))
+            .apply()
+    }
+
+    /** keywordsThreshold correspondente à sensibilidade atual. */
+    fun sensitivityThreshold(context: Context): Float =
+        NexaWakeWordConfig.thresholdFor(sensitivity(context))
+
+    /**
+     * Rótulo da última detecção ("NEXA", "HEY_NEXA" ou "OK_NEXA"),
+     * só no aparelho. [lastHeard] é o mesmo valor (nome antigo).
+     */
+    fun lastDetectionLabel(context: Context): String? =
         prefs(context).getString(KEY_LAST_HEARD, null)
 
-    fun lastHeardAt(context: Context): Long =
+    fun lastDetectionAt(context: Context): Long =
         prefs(context).getLong(KEY_LAST_HEARD_AT, 0L)
+
+    /** Último rótulo detectado (nome antigo, mantido por compatibilidade). */
+    fun lastHeard(context: Context): String? = lastDetectionLabel(context)
+
+    fun lastHeardAt(context: Context): Long = lastDetectionAt(context)
 
     /** Último estado/erro do serviço, para mostrar nas configurações. */
     fun diagnostic(context: Context): String? =
@@ -207,7 +227,7 @@ object NexaWakeWordStore {
     fun lastTriggerAt(context: Context): Long =
         prefs(context).getLong(KEY_LAST_TRIGGER_AT, 0L)
 
-    /** Apaga último ouvido/diagnóstico (privacidade/ajuste fino). */
+    /** Apaga última detecção/diagnóstico (privacidade/ajuste fino). */
     fun clearDiagnostic(context: Context) {
         prefs(context).edit()
             .remove(KEY_LAST_HEARD).remove(KEY_LAST_HEARD_AT)
@@ -268,9 +288,11 @@ object NexaWakeWordStore {
         if (isEnabled(context)) start(context) else false
 
     /**
-     * Reavalia pausas (tela apagada, primeiro plano, TTS) com o serviço
-     * já rodando — ex.: depois de mudar [setPauseWhenScreenOff]. Se o
-     * serviço tiver morrido mas a preferência estiver ligada, revive.
+     * Reavalia pausas (tela apagada, primeiro plano, TTS) e a
+     * sensibilidade com o serviço já rodando — ex.: depois de mudar
+     * [setPauseWhenScreenOff] ou [setSensitivity] (a thread de áudio
+     * recria o KeywordSpotter se o threshold mudou). Se o serviço tiver
+     * morrido mas a preferência estiver ligada, revive.
      */
     fun refresh(context: Context): Boolean {
         if (!isEnabled(context)) return false
@@ -318,9 +340,10 @@ object NexaWakeWordStore {
 
     // ------------------------------------------------------- diagnóstico
 
-    internal fun recordHeard(context: Context, text: String) {
+    /** Registra a última detecção (rótulo + horário), só no aparelho. */
+    internal fun recordHeard(context: Context, label: String) {
         prefs(context).edit()
-            .putString(KEY_LAST_HEARD, text.take(120))
+            .putString(KEY_LAST_HEARD, label.take(120))
             .putLong(KEY_LAST_HEARD_AT, System.currentTimeMillis())
             .apply()
     }
@@ -331,7 +354,7 @@ object NexaWakeWordStore {
             .apply()
     }
 
-    /** Só grava quando muda: o loop de escuta não pode martelar prefs. */
+    /** Só grava quando muda: a thread de áudio não pode martelar prefs. */
     internal fun recordDiagnostic(context: Context, message: String) {
         val p = prefs(context)
         if (p.getString(KEY_DIAGNOSTIC, null) == message) return
@@ -347,37 +370,50 @@ object NexaWakeWordStore {
 }
 
 // =======================================================================
-// Serviço em primeiro plano com o loop de escuta
+// Serviço em primeiro plano com a thread de áudio do detector
 // =======================================================================
 
 /**
  * Serviço em primeiro plano (notificação discreta, tipo microphone no
- * Android 14+) que mantém o loop do [SpeechRecognizer] e acorda a faixa
- * inferior ao ouvir a palavra-chave. Não exportado no manifest.
+ * Android 14+) que mantém a thread de áudio alimentando o
+ * [KeywordSpotter] do sherpa-onnx e acorda a faixa inferior ao ouvir a
+ * palavra-chave. Não exportado no manifest.
+ *
+ * A thread de áudio vive enquanto o serviço vive e é a ÚNICA dona do
+ * AudioRecord/KeywordSpotter/OnlineStream (cria, usa e libera): nas
+ * pausas ela solta o microfone e dorme em ciclos curtos reavaliando as
+ * condições, sem recarregar o modelo. Só recria o spotter quando a
+ * sensibilidade muda (refresh) e libera tudo ao destruir o serviço.
  */
 class NexaWakeWordService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private var recognizer: SpeechRecognizer? = null
-    private var listening = false
+
+    @Volatile
     private var destroyed = false
-    private var intentionalCancel = false
+
+    @Volatile
     private var screenOff = false
-    private var screenReceiver: BroadcastReceiver? = null
 
     /** Não ouvir até este instante (pós-disparo: a faixa usa o mic). */
+    @Volatile
     private var pausedUntilMs = 0L
+
+    @Volatile
     private var lastTriggerAtMs = 0L
-    private var errorStreak = 0
-    private var pendingPartialCommand: String? = null
+
+    private var audioThread: Thread? = null
+    private var screenReceiver: BroadcastReceiver? = null
     private var lastNotificationText: String? = null
 
-    private val ensureRunnable = Runnable { ensureListening() }
-    private val partialTriggerRunnable = Runnable {
-        val command = pendingPartialCommand
-        pendingPartialCommand = null
-        if (command != null) trigger(command)
-    }
+    // Só a thread de áudio mexe nestes três (exceto parar o AudioRecord
+    // no onDestroy para desbloquear a leitura; a liberação é dela).
+    @Volatile
+    private var audioRecord: AudioRecord? = null
+    private var spotter: KeywordSpotter? = null
+    private var stream: OnlineStream? = null
+    private var spotterThreshold: Float? = null
+    private var errorStreak = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -408,8 +444,10 @@ class NexaWakeWordService : Service() {
             return START_NOT_STICKY
         }
         startForegroundWithNotification(lastNotificationText ?: STATUS_LISTENING)
-        if (intent?.action == ACTION_REFRESH) applyPauseState()
-        ensureListening()
+        // ACTION_REFRESH não precisa de ação especial aqui: a thread de
+        // áudio relê pausas e sensibilidade a cada ciclo (~100-250 ms)
+        // e recria o spotter se o threshold mudou.
+        ensureAudioThread()
         return START_STICKY
     }
 
@@ -424,55 +462,20 @@ class NexaWakeWordService : Service() {
             }
         }
         screenReceiver = null
+        // Desbloqueia um read() parado; quem libera record/stream/spotter
+        // é a própria thread de áudio ao sair do loop.
         try {
-            recognizer?.cancel()
-            recognizer?.destroy()
+            audioRecord?.stop()
         } catch (_: Exception) {
         }
-        recognizer = null
-        listening = false
+        audioThread?.interrupt()
         super.onDestroy()
     }
 
-    // ------------------------------------------------------------ loop
+    // ------------------------------------------------------ thread de áudio
 
-    /**
-     * Decide se pode ouvir agora e, se não pode, agenda a reavaliação.
-     * Todas as pausas passam por aqui: tela apagada (se configurado),
-     * pós-disparo, Nexa em primeiro plano (a faixa/tela usa o microfone)
-     * e TTS falando (não acordar com a própria voz).
-     */
-    private fun ensureListening() {
+    private fun ensureAudioThread() {
         if (destroyed) return
-        if (!NexaWakeWordStore.isEnabled(this)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-        if (screenOff && NexaWakeWordStore.pauseWhenScreenOff(this)) {
-            cancelRecognizer()
-            updateStatus("pausado (tela apagada)")
-            return // ACTION_SCREEN_ON chama ensureListening de novo.
-        }
-        val now = System.currentTimeMillis()
-        if (now < pausedUntilMs) {
-            scheduleEnsure(pausedUntilMs - now)
-            return
-        }
-        if (isAppForeground()) {
-            cancelRecognizer()
-            updateStatus("pausado (Nexa em primeiro plano)")
-            scheduleEnsure(FOREGROUND_POLL_MS)
-            return
-        }
-        val ttsRemaining = NexaWakeWordStore.ttsSpeakingRemainingMs(this)
-        if (ttsRemaining > 0) {
-            cancelRecognizer()
-            updateStatus("pausado (Nexa falando)")
-            scheduleEnsure(minOf(ttsRemaining + 300L, TTS_POLL_MS))
-            return
-        }
-        if (listening) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -483,196 +486,276 @@ class NexaWakeWordService : Service() {
             stopSelf()
             return
         }
-        val speech = recognizer ?: createRecognizer()
-        if (speech == null) {
-            NexaWakeWordStore.recordDiagnostic(
-                this, "este aparelho não tem reconhecimento de voz disponível"
-            )
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-        try {
-            speech.startListening(recognizerIntent())
-            listening = true
-            updateStatus(STATUS_LISTENING)
-        } catch (e: Exception) {
-            listening = false
-            NexaWakeWordStore.recordDiagnostic(
-                this, "não consegui iniciar o microfone (${e.javaClass.simpleName})"
-            )
-            scheduleEnsure(backoffMs())
+        val current = audioThread
+        if (current != null && current.isAlive) return
+        audioThread = Thread({ audioLoop() }, "nexa-palavra-chave").apply {
+            isDaemon = true
+            start()
         }
     }
 
-    private fun createRecognizer(): SpeechRecognizer? {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) return null
+    /**
+     * Motivo da pausa agora, ou null se pode ouvir. Todas as pausas
+     * passam por aqui: tela apagada (se configurado), Nexa em primeiro
+     * plano (a faixa/tela usa o microfone) e TTS falando (não acordar
+     * com a própria voz). O pós-disparo é tratado à parte para não
+     * apagar o status "acordei".
+     */
+    private fun pauseReason(): String? = when {
+        screenOff && NexaWakeWordStore.pauseWhenScreenOff(this) ->
+            "pausado (tela apagada)"
+        isAppForeground() -> "pausado (Nexa em primeiro plano)"
+        NexaWakeWordStore.ttsSpeakingRemainingMs(this) > 0 ->
+            "pausado (Nexa falando)"
+        else -> null
+    }
+
+    private fun audioLoop() {
+        val chunk = ShortArray(CHUNK_SAMPLES)
+        try {
+            while (!destroyed) {
+                if (!NexaWakeWordStore.isEnabled(this)) {
+                    handler.post {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                    break
+                }
+                // Sensibilidade mudou (refresh): recria o spotter com o
+                // novo threshold no próximo ciclo de escuta.
+                val threshold = NexaWakeWordStore.sensitivityThreshold(this)
+                if (spotter != null && spotterThreshold != threshold) {
+                    releaseSpotter()
+                }
+                val reason = pauseReason()
+                if (reason != null) {
+                    releaseRecord()
+                    resetStream()
+                    postStatus(reason)
+                    sleepQuietly(PAUSE_POLL_MS)
+                    continue
+                }
+                val pausedRemaining = pausedUntilMs - System.currentTimeMillis()
+                if (pausedRemaining > 0) {
+                    // Pós-disparo: microfone livre para a faixa ouvir.
+                    releaseRecord()
+                    sleepQuietly(minOf(PAUSE_POLL_MS, pausedRemaining))
+                    continue
+                }
+                if (spotter == null && !createSpotter(threshold)) break
+                if (audioRecord == null && !createRecord()) {
+                    sleepQuietly(backoffMs())
+                    continue
+                }
+                val record = audioRecord ?: continue
+                val read = try {
+                    record.read(chunk, 0, chunk.size)
+                } catch (_: Exception) {
+                    AudioRecord.ERROR
+                }
+                if (destroyed) break
+                if (read <= 0) {
+                    if (read == AudioRecord.ERROR_INVALID_OPERATION ||
+                        read == AudioRecord.ERROR_BAD_VALUE ||
+                        read == AudioRecord.ERROR_DEAD_OBJECT
+                    ) {
+                        NexaWakeWordStore.recordDiagnostic(
+                            this, "erro no microfone ($read); tentando de novo"
+                        )
+                        releaseRecord()
+                        sleepQuietly(backoffMs())
+                    }
+                    continue
+                }
+                errorStreak = 0
+                val keyword = feedAndDetect(chunk, read)
+                if (!keyword.isNullOrEmpty()) trigger(keyword)
+            }
+        } finally {
+            releaseRecord()
+            releaseSpotter()
+        }
+    }
+
+    /**
+     * Cria o KeywordSpotter a partir de assets/kws/. Falha aqui é
+     * definitiva (modelo ausente/corrompido no APK): registra o erro,
+     * para o serviço e retorna false para a thread encerrar — ficar
+     * tentando recarregar modelo quebrado só gastaria bateria.
+     */
+    private fun createSpotter(threshold: Float): Boolean {
         return try {
-            SpeechRecognizer.createSpeechRecognizer(applicationContext).apply {
-                setRecognitionListener(listener)
-            }.also { recognizer = it }
-        } catch (_: Exception) {
+            val config = KeywordSpotterConfig(
+                featConfig = FeatureConfig(),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = NexaWakeWordConfig.ENCODER,
+                        decoder = NexaWakeWordConfig.DECODER,
+                        joiner = NexaWakeWordConfig.JOINER
+                    ),
+                    tokens = NexaWakeWordConfig.TOKENS,
+                    modelType = "zipformer2",
+                    numThreads = 1
+                ),
+                keywordsFile = NexaWakeWordConfig.KEYWORDS_FILE,
+                keywordsScore = NexaWakeWordConfig.KEYWORDS_SCORE,
+                keywordsThreshold = threshold
+            )
+            // assetManager != null: os caminhos são relativos a assets/.
+            val created = KeywordSpotter(assets, config)
+            spotter = created
+            stream = created.createStream()
+            spotterThreshold = threshold
+            postStatus(STATUS_LISTENING)
+            true
+        } catch (e: Exception) {
+            NexaWakeWordStore.recordDiagnostic(
+                this,
+                "não consegui carregar o detector local (${e.javaClass.simpleName}); " +
+                    "escuta parada"
+            )
+            handler.post {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            false
+        } catch (e: UnsatisfiedLinkError) {
+            // Biblioteca nativa ausente para esta arquitetura do aparelho.
+            NexaWakeWordStore.recordDiagnostic(
+                this,
+                "detector local indisponível neste aparelho " +
+                    "(${e.javaClass.simpleName}); escuta parada"
+            )
+            handler.post {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            false
+        }
+    }
+
+    /** Abre o microfone (16 kHz mono). Permissão já conferida antes. */
+    @SuppressLint("MissingPermission")
+    private fun createRecord(): Boolean {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            NexaWakeWordStore.recordDiagnostic(
+                this, "sem permissão do microfone; libere nas configurações do app"
+            )
+            handler.post {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return false
+        }
+        return try {
+            val minBuffer = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE_HZ,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val bufferBytes = maxOf(minBuffer, CHUNK_SAMPLES * 2 * 4)
+            val record = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE_HZ,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferBytes
+            )
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                NexaWakeWordStore.recordDiagnostic(
+                    this, "microfone indisponível agora; tentando de novo"
+                )
+                return false
+            }
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                record.release()
+                NexaWakeWordStore.recordDiagnostic(
+                    this, "não consegui iniciar o microfone; tentando de novo"
+                )
+                return false
+            }
+            audioRecord = record
+            postStatus(STATUS_LISTENING)
+            true
+        } catch (e: Exception) {
+            NexaWakeWordStore.recordDiagnostic(
+                this, "não consegui iniciar o microfone (${e.javaClass.simpleName})"
+            )
+            false
+        }
+    }
+
+    /** Alimenta o detector com o pedaço lido; retorna o rótulo ou null. */
+    private fun feedAndDetect(chunk: ShortArray, count: Int): String? {
+        val spotterNow = spotter ?: return null
+        val streamNow = stream ?: return null
+        return try {
+            val samples = FloatArray(count) { chunk[it] / 32768f }
+            streamNow.acceptWaveform(samples, SAMPLE_RATE_HZ)
+            while (spotterNow.isReady(streamNow)) {
+                spotterNow.decode(streamNow)
+            }
+            spotterNow.getResult(streamNow).keyword.takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            NexaWakeWordStore.recordDiagnostic(
+                this, "erro no detector local (${e.javaClass.simpleName}); reiniciando"
+            )
+            releaseSpotter()
             null
         }
     }
 
-    private fun recognizerIntent(): Intent =
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            // Um fôlego a mais de silêncio para caber "nexa, <comando>"
-            // numa frase só (muitos reconhecedores ignoram estes extras).
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                1_500L
-            )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                900L
-            )
-            // EXTRA_PREFER_OFFLINE de propósito NÃO definido: não forçar
-            // nem nuvem nem offline; vale o padrão do aparelho.
-        }
-
-    private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {
-            listening = true
-            updateStatus(STATUS_LISTENING)
-        }
-
-        override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
-        override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = Unit
-        override fun onEvent(eventType: Int, params: Bundle?) = Unit
-
-        override fun onPartialResults(partialResults: Bundle?) {
-            val candidates = candidatesOf(partialResults)
-            val command = NexaWakeWordMatcher.matchAny(candidates)
-            if (command == null) {
-                // Parcial regrediu/não é a palavra: cancela disparo pendente.
-                pendingPartialCommand = null
-                handler.removeCallbacks(partialTriggerRunnable)
-                return
-            }
-            // Não dispara no primeiro parcial: "nexa" pode virar
-            // "nexa liga a tv" no parcial seguinte. Espera a frase
-            // assentar; resultado final dispara na hora (onResults).
-            pendingPartialCommand = command
-            handler.removeCallbacks(partialTriggerRunnable)
-            handler.postDelayed(partialTriggerRunnable, PARTIAL_SETTLE_MS)
-        }
-
-        override fun onResults(results: Bundle?) {
-            listening = false
-            errorStreak = 0
-            handler.removeCallbacks(partialTriggerRunnable)
-            pendingPartialCommand = null
-            val candidates = candidatesOf(results)
-            candidates.firstOrNull()?.let { NexaWakeWordStore.recordHeard(this@NexaWakeWordService, it) }
-            val command = NexaWakeWordMatcher.matchAny(candidates)
-            if (command != null) {
-                trigger(command)
-            } else {
-                scheduleEnsure(RESTART_AFTER_RESULT_MS)
-            }
-        }
-
-        override fun onError(error: Int) {
-            listening = false
-            handler.removeCallbacks(partialTriggerRunnable)
-            pendingPartialCommand = null
-            if (intentionalCancel) {
-                intentionalCancel = false
-                scheduleEnsure(RESTART_AFTER_RESULT_MS)
-                return
-            }
-            when (error) {
-                // Silêncio/sem correspondência é o ciclo normal da escuta
-                // contínua, não é falha: reinicia rápido, sem backoff.
-                SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    errorStreak = 0
-                    scheduleEnsure(RESTART_AFTER_SILENCE_MS)
-                }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                    scheduleEnsure(BUSY_RETRY_MS)
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                    NexaWakeWordStore.recordDiagnostic(
-                        this@NexaWakeWordService,
-                        "sem permissão do microfone; libere nas configurações do app"
-                    )
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
-                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
-                    NexaWakeWordStore.recordDiagnostic(
-                        this@NexaWakeWordService,
-                        "português (Brasil) não disponível no reconhecimento de voz do aparelho"
-                    )
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                }
-                SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> {
-                    NexaWakeWordStore.recordDiagnostic(
-                        this@NexaWakeWordService,
-                        "reconhecimento de voz limitado pelo sistema; tentando de novo em instantes"
-                    )
-                    scheduleEnsure(TOO_MANY_REQUESTS_RETRY_MS)
-                }
-                // Rede, servidor, áudio, cliente e demais: backoff
-                // exponencial com teto, sem martelar o serviço de voz.
-                else -> {
-                    NexaWakeWordStore.recordDiagnostic(
-                        this@NexaWakeWordService,
-                        "erro de reconhecimento ($error); tentando de novo"
-                    )
-                    scheduleEnsure(backoffMs())
-                }
-            }
+    private fun resetStream() {
+        val spotterNow = spotter ?: return
+        val streamNow = stream ?: return
+        try {
+            spotterNow.reset(streamNow)
+        } catch (_: Exception) {
         }
     }
 
-    private fun candidatesOf(bundle: Bundle?): List<String> =
-        bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
+    /** Solta o microfone (pausa/disparo/fim): a faixa pode ouvir. */
+    private fun releaseRecord() {
+        val record = audioRecord ?: return
+        audioRecord = null
+        try {
+            record.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            record.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseSpotter() {
+        try {
+            stream?.release()
+        } catch (_: Exception) {
+        }
+        stream = null
+        try {
+            spotter?.release()
+        } catch (_: Exception) {
+        }
+        spotter = null
+        spotterThreshold = null
+    }
 
     private fun backoffMs(): Long {
         errorStreak = minOf(errorStreak + 1, 5)
         return minOf(MAX_BACKOFF_MS, BASE_BACKOFF_MS shl (errorStreak - 1))
     }
 
-    private fun scheduleEnsure(delayMs: Long) {
-        if (destroyed) return
-        handler.removeCallbacks(ensureRunnable)
-        handler.postDelayed(ensureRunnable, delayMs.coerceAtLeast(0L))
-    }
-
-    private fun cancelRecognizer() {
-        if (!listening) return
-        intentionalCancel = true
-        listening = false
+    private fun sleepQuietly(ms: Long) {
         try {
-            recognizer?.cancel()
-        } catch (_: Exception) {
-        }
-    }
-
-    /** Aplica na hora uma pausa que tenha passado a valer (refresh/tela). */
-    private fun applyPauseState() {
-        if (screenOff && NexaWakeWordStore.pauseWhenScreenOff(this)) {
-            cancelRecognizer()
-            updateStatus("pausado (tela apagada)")
+            Thread.sleep(ms.coerceAtLeast(1L))
+        } catch (_: InterruptedException) {
+            // onDestroy interrompe: o loop confere `destroyed` e sai.
         }
     }
 
@@ -683,34 +766,29 @@ class NexaWakeWordService : Service() {
     // ---------------------------------------------------------- disparo
 
     /**
-     * Acorda a faixa inferior. [command] vazio = só a palavra-chave
-     * (faixa abre ouvindo); preenchido = comando já ouvido (faixa
-     * executa sem ouvir, via [NexaWakeWordStore.EXTRA_WAKE_COMMAND]).
+     * Acorda a faixa inferior já ouvindo. O detector só pegou a palavra
+     * ([keyword] é o rótulo, ex.: "HEY_NEXA"); quem ouve o comando é a
+     * faixa — "Nexa, liga a TV" numa frase: acorda na palavra e a faixa
+     * ouve o resto. Por isso o microfone é solto ANTES de abrir a faixa
+     * e a escuta fica pausada alguns segundos (cooldown + resposta).
      */
-    private fun trigger(command: String) {
+    private fun trigger(keyword: String) {
         val now = System.currentTimeMillis()
-        if (now - lastTriggerAtMs < TRIGGER_COOLDOWN_MS) {
-            scheduleEnsure(RESTART_AFTER_RESULT_MS)
-            return
-        }
+        resetStream()
+        if (now - lastTriggerAtMs < TRIGGER_COOLDOWN_MS) return
         if (NexaWakeWordStore.isTtsSpeaking(this) || isAppForeground()) {
             // Própria voz ou Nexa já aberto: não acordar por cima.
-            scheduleEnsure(RESTART_AFTER_RESULT_MS)
             return
         }
         lastTriggerAtMs = now
         NexaWakeWordStore.recordTrigger(this)
+        NexaWakeWordStore.recordHeard(this, keyword)
         NexaWakeWordStore.recordDiagnostic(
-            this,
-            if (command.isEmpty()) "acordei com a palavra-chave"
-            else "acordei com comando: $command"
+            this, "acordei com a palavra-chave ($keyword)"
         )
-        // Solta o microfone para a faixa ouvir/executar e responder sem
-        // disputar o reconhecedor nem ouvir a própria resposta.
-        cancelRecognizer()
+        releaseRecord()
         pausedUntilMs = now + PAUSE_AFTER_TRIGGER_MS
-        scheduleEnsure(PAUSE_AFTER_TRIGGER_MS)
-        updateStatus("acordei; faixa inferior aberta")
+        postStatus("acordei; faixa inferior aberta")
 
         val stripIntent = Intent(this, NexaStripActivity::class.java).apply {
             addFlags(
@@ -719,11 +797,7 @@ class NexaWakeWordService : Service() {
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
-            if (command.isEmpty()) {
-                putExtra(MainActivity.EXTRA_LISTEN, true)
-            } else {
-                putExtra(NexaWakeWordStore.EXTRA_WAKE_COMMAND, command)
-            }
+            putExtra(MainActivity.EXTRA_LISTEN, true)
         }
         try {
             startActivity(stripIntent)
@@ -796,7 +870,7 @@ class NexaWakeWordService : Service() {
             .setFullScreenIntent(pending, true)
             .setAutoCancel(true)
             .apply {
-                // Comando velho não pode executar minutos depois.
+                // Aviso velho não pode abrir a faixa minutos depois.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     setTimeoutAfter(WAKE_NOTIFICATION_TIMEOUT_MS)
                 }
@@ -817,14 +891,10 @@ class NexaWakeWordService : Service() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent?) {
                 when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> {
-                        screenOff = true
-                        applyPauseState()
-                    }
-                    Intent.ACTION_SCREEN_ON -> {
-                        screenOff = false
-                        ensureListening()
-                    }
+                    // A thread de áudio relê `screenOff` a cada ciclo e
+                    // solta/retoma o microfone sozinha (~100-250 ms).
+                    Intent.ACTION_SCREEN_OFF -> screenOff = true
+                    Intent.ACTION_SCREEN_ON -> screenOff = false
                 }
             }
         }
@@ -848,7 +918,13 @@ class NexaWakeWordService : Service() {
 
     // ------------------------------------------------------- notificação
 
+    /** Status a partir da thread de áudio: sempre via thread principal. */
+    private fun postStatus(status: String) {
+        handler.post { updateStatus(status) }
+    }
+
     private fun updateStatus(status: String) {
+        if (destroyed) return
         NexaWakeWordStore.recordDiagnostic(this, status)
         if (lastNotificationText == status) return
         lastNotificationText = status
@@ -894,7 +970,7 @@ class NexaWakeWordService : Service() {
                     "Palavra-chave do Nexa",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Escuta contínua da palavra-chave \"Nexa\""
+                    description = "Detector local da palavra-chave \"Nexa\" (offline)"
                     setShowBadge(false)
                 }
             )
@@ -952,20 +1028,16 @@ class NexaWakeWordService : Service() {
         private const val NOTIFICATION_ID = 4210
         private const val WAKE_NOTIFICATION_ID = 4211
 
-        private const val STATUS_STARTING = "iniciando a escuta…"
-        private const val STATUS_LISTENING = "ouvindo \"Nexa\""
+        private const val STATUS_STARTING = "iniciando o detector local…"
+        private const val STATUS_LISTENING = "ouvindo \"Nexa\" (detector local)"
 
-        private const val RESTART_AFTER_RESULT_MS = 350L
-        private const val RESTART_AFTER_SILENCE_MS = 400L
-        private const val BUSY_RETRY_MS = 1_500L
-        private const val TOO_MANY_REQUESTS_RETRY_MS = 30_000L
+        private const val SAMPLE_RATE_HZ = 16_000
+        private const val CHUNK_SAMPLES = 1_600 // ~100 ms a 16 kHz
+        private const val PAUSE_POLL_MS = 250L
         private const val BASE_BACKOFF_MS = 2_000L
         private const val MAX_BACKOFF_MS = 30_000L
-        private const val PARTIAL_SETTLE_MS = 900L
         private const val TRIGGER_COOLDOWN_MS = 4_000L
         private const val PAUSE_AFTER_TRIGGER_MS = 9_000L
-        private const val FOREGROUND_POLL_MS = 1_500L
-        private const val TTS_POLL_MS = 2_000L
         private const val VERIFY_FOREGROUND_MS = 1_200L
         private const val WAKE_NOTIFICATION_TIMEOUT_MS = 20_000L
 

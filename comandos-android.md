@@ -172,7 +172,7 @@ Legenda:
 | Recurso | Estado |
 | --- | --- |
 | Abrir telas de configurações por Intent | ✅ usado em vários comandos |
-| Serviços em segundo plano | ✅ parcial | Segurar volume acorda o Nexa com a tela ligada (acessibilidade); palavra de ativação é fase seguinte |
+| Serviços em segundo plano | ✅ parcial | Segurar volume acorda o Nexa com a tela ligada (acessibilidade); palavra de ativação local/offline (sherpa-onnx) opcional, desligada por padrão |
 | Accessibility Service | ✅ | Segurar volume, voltar/home/recentes, painel, captura, bloquear, dividir tela. Não lê o conteúdo da tela |
 | Notification Listener | ✅ | Ler/limpar/abrir notificações, sem gravar nada |
 | WorkManager / AlarmManager | ✅ AlarmManager nas rotinas agendadas; alarme/timer usam o relógio do sistema |
@@ -234,9 +234,13 @@ nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
 
 ## 16. Palavra de ativação, automações e perguntas (v9)
 
-- ✅ Acordar falando "Nexa"/"ei Nexa" sem tocar (aba Acessibilidade,
-  desligado por padrão; escuta contínua do reconhecedor do Android —
-  gasta bateria, ver aviso no README).
+- ✅ Acordar falando "Nexa"/"ei Nexa"/"ok Nexa" sem tocar (aba
+  Acessibilidade, desligado por padrão; detector local e offline
+  sherpa-onnx dentro do APK, sensibilidade ajustável — modelo de
+  fonemas em inglês pode falhar com sotaque, microfone + CPU
+  contínuos ainda gastam bateria e o APK é maior; ver aviso no
+  README). O detector só pega a palavra: a faixa abre ouvindo o
+  comando.
 - ✅ Automações quando/se/faça: bateria baixa/cheia, carregador,
   tela ligada/desligada, fone, Wi-Fi, Bluetooth e abrir app, com
   condição em texto ("dia de semana e entre 8 e 18") e variáveis

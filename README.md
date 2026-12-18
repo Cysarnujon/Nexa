@@ -9,15 +9,21 @@ Responde na tela e em voz (TTS em pt-BR).
 ## Estado (v9 — palavra de ativação, automações e perguntas)
 
 - ✅ **Palavra de ativação “Nexa”** (aba ♿ Acessibilidade, desligada
-  por padrão): falar “Nexa”/“ei Nexa” sem tocar no celular abre a
-  faixa já ouvindo; “Nexa, liga a TV” executa direto. Serviço em
-  primeiro plano com notificação discreta, opção de pausar com a tela
-  apagada, volta após reiniciar se estava ligada e não acorda com a
-  própria voz. **Aviso honesto de bateria:** não é detector leve de
-  verdade (sem modelo dedicado/chave paga) — é o reconhecedor de voz
-  do Android em loop contínuo, então gasta bateria, pode apitar em
-  alguns aparelhos e o áudio pode ir para a nuvem do Google conforme
-  o aparelho. Nós não gravamos áudio.
+  por padrão): detector **local e offline** (sherpa-onnx, modelo
+  zipformer int8 dentro do APK) — falar “Nexa”/“ei Nexa”/“ok Nexa”
+  sem tocar no celular abre a faixa já ouvindo o comando (o detector
+  só pega a palavra; em “Nexa, liga a TV” fale a palavra e em seguida
+  o comando). Serviço em primeiro plano com notificação discreta,
+  sensibilidade ajustável (baixa/normal/alta), opção de pausar com a
+  tela apagada, volta após reiniciar se estava ligada e não acorda
+  com a própria voz. **Avisos honestos:** o modelo é de fonemas em
+  inglês, então pode falhar com sotaque/pronúncia ou acordar sem
+  querer; microfone + CPU contínuos ainda gastam bateria (bem menos
+  que o antigo reconhecedor do Android em loop, e sem mandar áudio
+  para a nuvem nesta etapa); e o APK ficou bem maior por causa da
+  biblioteca nativa + modelo (só arm64-v8a/armeabi-v7a; os binários
+  não ficam no repositório — o workflow baixa com cache e injeta no
+  build). Nós não gravamos áudio.
 - ✅ **Automações quando/se/faça** (aba 🔁 Rotinas): gatilhos de fone,
   Wi-Fi, Bluetooth, abrir app, **bateria baixa/cheia, carregador
   conectado/desconectado e tela ligada/desligada**, com condição em
@@ -147,11 +153,10 @@ Responde na tela e em voz (TTS em pt-BR).
 - 📋 Catálogo completo da lista de comandos Android, com o que funciona,
   o que precisa de permissão especial/acessibilidade e o que o Android
   não permite: [`comandos-android.md`](comandos-android.md).
-- ⏳ Sem palavra de ativação ("ei, Nexa") por enquanto — é toque para
-  falar, widget/tile ou segurar volume (tela ligada). Com a tela
-  apagada o Android não entrega a tecla de volume a aplicativo comum,
-  então segurar volume não acorda o Nexa de tela apagada. Sem IA: o que
-  ele não entende cai na lista de não entendidas.
+- ⏳ Segurar volume só acorda com a tela ligada: com a tela apagada o
+  Android não entrega a tecla de volume a aplicativo comum (para tela
+  apagada, a palavra de ativação local acima é o caminho, se ligada).
+  Sem IA: o que ele não entende cai na lista de não entendidas.
 
 Arquivos na raiz do repositório:
 
@@ -168,6 +173,7 @@ Arquivos na raiz do repositório:
 | `NexaWidget.kt` | Widget + tile de Configurações rápidas |
 | `NexaAccessibilityService.kt` | Acessibilidade opcional: segurar volume + ações globais |
 | `NexaNotificationService.kt` | Ouvinte de notificações opcional: ler/limpar/abrir |
+| `NexaWakeWord.kt` | Palavra de ativação local/offline (sherpa-onnx): serviço, sensibilidade, diagnóstico |
 | `tests/CommandParserTest.kt` | Testes unitários do parser |
 | `comandos-android.md` | Catálogo de comandos Android (✅/🔐/⛔) |
 | `.github/workflows/gerar-apk.yml` | Monta o projeto Gradle, roda os testes e gera o APK |
@@ -330,6 +336,7 @@ você pedir. Sem conta, sem servidor do Nexa, sem telemetria.
 - **IA como reserva**: quando a regra não entender, perguntar a um
   modelo (com chave do próprio usuário) e transformar a resposta em
   ação — mantendo as regras como caminho principal, rápido e offline.
-- **Palavra de ativação** ("ei, Nexa") com escuta de baixo consumo.
+- **Palavra de ativação** ("ei, Nexa") com escuta de baixo consumo
+  de verdade (DSP dedicado) — hoje é o detector local sherpa-onnx.
 - Integração com o Teclado Barra Pro, o app de anotações e o Nexus
   Music.

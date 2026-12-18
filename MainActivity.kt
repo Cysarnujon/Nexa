@@ -370,7 +370,12 @@ open class MainActivity : AppCompatActivity() {
         mainHandler.postDelayed({ runCustomAction(action) }, 450)
     }
 
-    /** "Nexa, liga a TV": comando já veio da palavra de ativação. */
+    /**
+     * Compatibilidade: comando já ouvido depois da palavra de ativação.
+     * O detector local atual só reconhece a palavra e abre a faixa
+     * ouvindo (EXTRA_LISTEN); este extra não é mais enviado, mas o
+     * consumo fica para não quebrar intents antigos.
+     */
     private fun handleWakeCommandExtra(intent: Intent?) {
         val command = intent?.getStringExtra(NexaWakeWordStore.EXTRA_WAKE_COMMAND)
             ?.takeIf { it.isNotBlank() } ?: return
@@ -974,13 +979,19 @@ open class MainActivity : AppCompatActivity() {
             "🎙️ Palavra de ativação “Nexa”", 17f, COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(20), 0, dp(6)) })
         accessCard.addView(label(
-            "Ligada, o Nexa escuta o tempo todo e acorda ao ouvir “Nexa” " +
-                "ou “ei Nexa” — sem tocar no celular. “Nexa, liga a TV” " +
-                "executa direto. Aviso honesto: não é um detector leve de " +
-                "verdade; é o reconhecedor de voz do Android em loop, então " +
-                "gasta bateria, pode apitar em alguns aparelhos e o áudio " +
-                "pode ir para a nuvem do Google conforme o aparelho. Nós " +
-                "não gravamos áudio. Desligue quando não precisar.",
+            "Ligada, um detector local e offline (sherpa-onnx, dentro " +
+                "do próprio APK) escuta o tempo todo e acorda ao ouvir " +
+                "“Nexa”, “ei Nexa” ou “ok Nexa” — sem tocar no celular e " +
+                "sem mandar áudio para a nuvem nesta etapa. Ele só pega " +
+                "a palavra: a faixa abre já ouvindo o comando, então em " +
+                "“Nexa, liga a TV” fale a palavra e em seguida o comando. " +
+                "Aviso honesto: o modelo é de fonemas em inglês, então " +
+                "pode falhar com sotaque/pronúncia ou acordar sem querer " +
+                "(ajuste a sensibilidade abaixo); microfone + CPU " +
+                "contínuos ainda gastam bateria, bem menos que o antigo " +
+                "reconhecedor do Android em loop, e o APK ficou maior " +
+                "por causa da biblioteca e do modelo. Nós não gravamos " +
+                "áudio. Desligue quando não precisar.",
             13f, COLOR_MUTED
         ))
         val wakeRow = LinearLayout(this).apply {
@@ -1014,6 +1025,47 @@ open class MainActivity : AppCompatActivity() {
             }
         })
         accessCard.addView(pauseRow)
+        // Sensibilidade do detector local: 3 níveis (threshold do
+        // sherpa-onnx; maior sensibilidade acorda mais fácil e também
+        // acorda sem querer com mais facilidade).
+        accessCard.addView(label(
+            "Sensibilidade", 14f, COLOR_TEXT
+        ).apply { setPadding(0, dp(10), 0, dp(6)) })
+        val sensitivityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val sensitivityButtons = mutableListOf<Button>()
+        fun renderSensitivityButtons() {
+            val current = NexaWakeWordStore.sensitivity(this@MainActivity)
+            sensitivityButtons.forEachIndexed { index, button ->
+                val selected = index == current
+                button.background = roundedBg(
+                    if (selected) COLOR_ACCENT else COLOR_SURFACE_ALT, 12
+                )
+                button.setTextColor(
+                    if (selected) Color.parseColor("#06251F") else COLOR_TEXT
+                )
+            }
+        }
+        NexaWakeWordConfig.SENSITIVITY_LABELS.forEachIndexed { level, text ->
+            val button = actionButton(text).apply {
+                setOnClickListener {
+                    NexaWakeWordStore.setSensitivity(this@MainActivity, level)
+                    // Recria o detector com o novo threshold, se ligado.
+                    NexaWakeWordStore.refresh(this@MainActivity)
+                    renderSensitivityButtons()
+                    renderWakeWordStatus()
+                }
+            }
+            sensitivityButtons.add(button)
+            sensitivityRow.addView(
+                button,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { if (level > 0) leftMargin = dp(8) }
+            )
+        }
+        renderSensitivityButtons()
+        accessCard.addView(sensitivityRow)
         wakeWordStatusView = label("", 13f, COLOR_MUTED).apply {
             setPadding(0, dp(8), 0, 0)
         }
@@ -1727,16 +1779,31 @@ open class MainActivity : AppCompatActivity() {
         val enabled = NexaWakeWordStore.isEnabled(this)
         val running = NexaWakeWordStore.isServiceRunning()
         val diag = NexaWakeWordStore.diagnostic(this)
-        val heard = NexaWakeWordStore.lastHeard(this)
+        val heard = NexaWakeWordStore.lastDetectionLabel(this)
+        val heardAt = NexaWakeWordStore.lastDetectionAt(this)
+        val sensitivity = NexaWakeWordConfig.sensitivityLabel(
+            NexaWakeWordStore.sensitivity(this)
+        )
         view.text = buildString {
             append(
                 when {
-                    enabled && running -> "Ligada e escutando. Fale “Nexa” ou “Nexa, liga a TV”."
+                    enabled && running ->
+                        "Ligada e escutando (detector local, sensibilidade " +
+                            "$sensitivity). Fale “Nexa” e depois o comando."
                     enabled -> "Ligada, mas o serviço não está rodando agora. Abra o Nexa de novo ou desligue e ligue."
                     else -> "Desligada."
                 }
             )
-            if (!heard.isNullOrBlank()) append("\nÚltimo ouvido: “$heard”.")
+            if (!heard.isNullOrBlank()) {
+                append("\nÚltima detecção: $heard")
+                if (heardAt > 0) {
+                    val time = java.text.SimpleDateFormat(
+                        "HH:mm:ss", Locale.getDefault()
+                    ).format(java.util.Date(heardAt))
+                    append(" às $time")
+                }
+                append(".")
+            }
             if (!diag.isNullOrBlank()) append("\nDiagnóstico: $diag")
         }
     }
@@ -1771,8 +1838,9 @@ open class MainActivity : AppCompatActivity() {
         val ok = NexaWakeWordStore.setEnabled(this, true)
         renderWakeWordStatus()
         respond(
-            if (ok) "Palavra de ativação ligada. Fale “Nexa” sem tocar no celular. " +
-                "Ela escuta o tempo todo, então gasta bateria."
+            if (ok) "Palavra de ativação ligada (detector local e offline). " +
+                "Fale “Nexa” e depois o comando, sem tocar no celular. " +
+                "Microfone e CPU contínuos ainda gastam bateria."
             else "Não consegui ligar a escuta agora. Veja o diagnóstico nesta tela.",
             record = false
         )
