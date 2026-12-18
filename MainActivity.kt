@@ -245,6 +245,11 @@ open class MainActivity : AppCompatActivity() {
         NexaRoutineScheduler.scheduleAll(this)
         loadOrGenerateIdentity()
         setContentView(buildUi())
+        // Música: "Tocando…" confirmado aparece na tela SEM voz (falar por
+        // cima roubaria o foco de áudio e pausaria a música); só erro fala.
+        NexaMusicPlayer.onPlaybackEvent = { text, speak ->
+            respond(text, speakText = if (speak) text else null, record = false)
+        }
         initTextToSpeech()
         initSpeechRecognizer()
         renderHistory()
@@ -266,6 +271,11 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // A faixa inferior herda desta tela e pode ter tomado o callback
+        // da música; ao voltar para cá, ele aponta de novo para esta tela.
+        NexaMusicPlayer.onPlaybackEvent = { text, speak ->
+            respond(text, speakText = if (speak) text else null, record = false)
+        }
         // Marca primeiro plano para o serviço de acessibilidade saber se
         // o segurar-volume conseguiu trazer o Nexa para a frente.
         NexaAccessibilityService.logDiag(
@@ -2646,7 +2656,16 @@ open class MainActivity : AppCompatActivity() {
                     )
                     else -> {
                         NexaMemoryStore.setContext(this, "ultimo_assunto", "musica")
-                        respond(NexaMusicPlayer.playQueue(this, tracks, 0))
+                        // Silencia a voz ("Procurando…") antes do play: o TTS
+                        // rouba o foco de áudio e pausaria a música. O
+                        // "Tocando…" confirmado vem pelo callback, sem voz.
+                        NexaSpeechOutput.stop()
+                        val result = NexaMusicPlayer.playQueue(this, tracks, 0)
+                        respond(
+                            result,
+                            speakText = if (result.startsWith("Carregando")) null else result,
+                            record = !result.startsWith("Carregando")
+                        )
                     }
                 }
             }
@@ -3591,8 +3610,12 @@ open class MainActivity : AppCompatActivity() {
     private fun mediaControl(action: String) {
         // Player interno primeiro: "pausa a música"/"próxima" controlam
         // os arquivos do aparelho que o próprio Nexa está tocando.
+        if (action != "pause") NexaSpeechOutput.stop()
         NexaMusicPlayer.control(this, action)?.let {
-            respond(it)
+            // Não falar por cima da música que acabou de (re)começar.
+            val silent = it.startsWith("Tocando") || it.startsWith("Carregando") ||
+                it.startsWith("Já está tocando") || it.contains("segundos. Tocando")
+            respond(it, speakText = if (silent) null else it, record = !silent)
             return
         }
         val keyCode = when (action) {

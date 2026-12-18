@@ -626,4 +626,18 @@ class CommandParserTest {
         assertTrue(!NexaMemoryCodec.triggerMatches(triggers[0], "wifi", "outra rede"))
         assertTrue(!NexaMemoryCodec.triggerMatches(triggers[1], "fone", "fone"))
     }
+    @Test
+    fun musicaVolumeAudivelEErro() {
+        // Volume da mídia zerado sobe para ~40%; audível não mexe.
+        assertEquals(6, NexaMusicPlayer.audibleVolumeTarget(0, 15))
+        assertEquals(1, NexaMusicPlayer.audibleVolumeTarget(0, 1))
+        assertEquals(null, NexaMusicPlayer.audibleVolumeTarget(3, 15))
+        assertEquals(null, NexaMusicPlayer.audibleVolumeTarget(0, 0))
+        // Erro do MediaPlayer vira texto com os códigos, nunca silêncio.
+        val erro = NexaMusicPlayer.playbackErrorText(1, -1007)
+        assertTrue(erro.contains("arquivo malformado"))
+        assertTrue(erro.contains("1/-1007"))
+        // Regressão: "pausa" sozinho continua sendo da TV.
+        assertTrue(parse("pausa") !is NexaCommand.MediaControl)
+    }
 }
