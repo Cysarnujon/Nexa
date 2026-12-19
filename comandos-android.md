@@ -348,7 +348,7 @@ momento do comando e não guarda conteúdo.
 
 | Tarefa | Exemplo | Como faz |
 | --- | --- | --- |
-| Rolar | "rola pra baixo/cima" | 🔐 Nó rolável maior ou gesto de deslizar |
+| Rolar | "rola pra baixo/cima" | 🔐 Arrastar grande (70% da tela) no maior nó rolável; confere se mudou e escala o gesto |
 | Rolar até o fim/topo | "rola até o fim" / "rola até o topo" | 🔐 Repete até o conteúdo parar de mudar (teto de passos) |
 | Auto rolagem | "auto rolagem" / "rola sozinho" | 🔐 Intervalos ajustáveis; para no fim (avisa) ou com "para de rolar"; botão na notificação |
 | Velocidade da auto rolagem | "rola mais rápido/devagar" | 🔐 5 níveis; com ela ligada, "mais rápido/devagar/para" sozinhos também valem (sem ela, são a voz) |

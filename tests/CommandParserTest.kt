@@ -1437,6 +1437,56 @@ class CommandParserTest {
             NexaScreenControl.AUTO_SCROLL_SPEEDS.lastIndex,
             NexaScreenControl.clampSpeedLevel(99)
         )
+        // Correção YouTube: rolada simples e nível normal arrastam
+        // 70% da tela (antes ACTION_SCROLL_FORWARD avançava 1 item).
+        assertTrue(kotlin.math.abs(NexaScreenControl.SCROLL_FRACTION - 0.70f) < 0.001f)
+        assertTrue(
+            kotlin.math.abs(
+                NexaScreenControl.AUTO_SCROLL_SPEEDS[
+                    NexaScreenControl.AUTO_SCROLL_DEFAULT_LEVEL
+                ].second - 0.70f
+            ) < 0.001f
+        )
+        // Pausa entre roladas deixa o feed carregar (>= 1 s).
+        assertTrue(
+            NexaScreenControl.AUTO_SCROLL_SPEEDS.all { it.first >= 1_000L }
+        )
+        // Sem mudança, o gesto escala e respeita o teto.
+        assertTrue(kotlin.math.abs(NexaScreenControl.escalatedFraction(0.70f) - 0.88f) < 0.001f)
+        assertTrue(
+            kotlin.math.abs(
+                NexaScreenControl.escalatedFraction(0.85f) -
+                    NexaScreenControl.SCROLL_FRACTION_MAX
+            ) < 0.001f
+        )
+        // Duração de arrastar, não de toque curto.
+        assertTrue(NexaScreenControl.swipeDurationMs(0.70f) in 400L..500L)
+        // Nó rolável: feed alto vence fileira de chips baixa.
+        val feed = NexaScreenControl.scrollableScore(1080, 2000, 1080, 2400)
+        val chips = NexaScreenControl.scrollableScore(1080, 120, 1080, 2400)
+        assertTrue(feed > 0)
+        assertEquals(-1L, chips)
+        // Geometria: 70% da tela, dedo sobe ao rolar pra baixo,
+        // sem encostar nas bordas do sistema.
+        val down = NexaScreenControl.swipeGeometry(
+            0, 0, 1080, 2400, 1080, 2400, 0.70f, forward = true
+        )
+        assertTrue(kotlin.math.abs(down.startX - 540f) < 0.001f)
+        assertTrue(down.startY > down.endY)
+        assertTrue(down.startY - down.endY >= 2400 * 0.65f)
+        assertTrue(down.endY >= 2400 * 0.04f)
+        assertTrue(down.startY <= 2400 * 0.96f)
+        val up = NexaScreenControl.swipeGeometry(
+            0, 0, 1080, 2400, 1080, 2400, 0.70f, forward = false
+        )
+        assertTrue(up.startY < up.endY)
+        // Limites do feed abaixo de vídeo fixo: gesto fica dentro.
+        val inFeed = NexaScreenControl.swipeGeometry(
+            0, 700, 1080, 2400, 1080, 2400, 0.70f, forward = true
+        )
+        assertTrue(inFeed.endY >= 700f)
+        assertTrue(inFeed.startY <= 2400f)
+        assertTrue(inFeed.startY - inFeed.endY >= 1700 * 0.80f)
     }
 
     @Test

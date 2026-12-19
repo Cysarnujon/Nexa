@@ -457,9 +457,14 @@ abrindo a mesma faixa.
 Com a acessibilidade ligada, o Nexa controla a tela do aplicativo
 aberto por voz, sem depender de IA:
 
-- **Rolar**: "rola pra baixo/cima", "rola até o fim/topo".
+- **Rolar**: "rola pra baixo/cima", "rola até o fim/topo". Cada
+  rolada é um arrastar grande (70% da tela) dentro da área rolável
+  principal — no feed do YouTube avança vários vídeos, não um item
+  só; se o conteúdo não mudar, ele arrasta maior ainda e só então
+  tenta a rolagem de acessibilidade do aplicativo.
 - **Auto rolagem**: "auto rolagem" ou "rola sozinho" rola em
-  intervalos até chegar ao fim (ele avisa e para) ou você dizer
+  intervalos (pausa para o conteúdo carregar) até chegar ao fim
+  (ele avisa e para) ou você dizer
   "para de rolar". "Rola mais rápido/devagar" ajusta a velocidade;
   com ela ligada, "mais rápido", "mais devagar" e "para" sozinhos
   também valem. Há botão de parar na notificação.

@@ -920,7 +920,6 @@ class NexaAccessibilityService : AccessibilityService() {
     private var autoScrollRunning = false
     private var autoScrollLevel = NexaScreenControl.AUTO_SCROLL_DEFAULT_LEVEL
     private var autoScrollUnchanged = 0
-    private var autoScrollLastSignature: String? = null
 
     fun isAutoScrolling(): Boolean = autoScrollRunning
 
@@ -932,15 +931,31 @@ class NexaAccessibilityService : AccessibilityService() {
         try {
             when (command.action) {
                 NexaScreenControl.SCROLL_DOWN ->
-                    onResult(
-                        scrollOnce(forward = true, fraction = 0.55f),
-                        "Rolando pra baixo."
-                    )
+                    scrollOnceVerified(
+                        forward = true,
+                        fraction = NexaScreenControl.SCROLL_FRACTION
+                    ) { changed ->
+                        onResult(
+                            changed,
+                            if (changed) "Rolando pra baixo."
+                            else "Não consegui rolar mais pra baixo. " +
+                                "Pode ser o fim da tela, ou o aplicativo " +
+                                "não aceitou o gesto."
+                        )
+                    }
                 NexaScreenControl.SCROLL_UP ->
-                    onResult(
-                        scrollOnce(forward = false, fraction = 0.55f),
-                        "Rolando pra cima."
-                    )
+                    scrollOnceVerified(
+                        forward = false,
+                        fraction = NexaScreenControl.SCROLL_FRACTION
+                    ) { changed ->
+                        onResult(
+                            changed,
+                            if (changed) "Rolando pra cima."
+                            else "Não consegui rolar mais pra cima. " +
+                                "Pode ser o topo da tela, ou o aplicativo " +
+                                "não aceitou o gesto."
+                        )
+                    }
                 NexaScreenControl.SCROLL_END ->
                     scrollToEdge(forward = true, onResult)
                 NexaScreenControl.SCROLL_TOP ->
@@ -1306,9 +1321,15 @@ class NexaAccessibilityService : AccessibilityService() {
         return best
     }
 
-    /** Rola uma vez para baixo ([forward]) ou para cima. */
-    fun screenScrollOnce(forward: Boolean): Boolean =
-        scrollOnce(forward, 0.55f)
+    /**
+     * Rola uma vez para baixo ([forward]) ou para cima, com gesto
+     * grande e escalada se o conteúdo não mudar. Retorna true se a
+     * rolagem foi disparada (a confirmação é assíncrona).
+     */
+    fun screenScrollOnce(forward: Boolean): Boolean {
+        scrollOnceVerified(forward, NexaScreenControl.SCROLL_FRACTION) { }
+        return true
+    }
 
     /**
      * Lê um valor da tela: sem [label], o resumo do texto visível;
@@ -1385,64 +1406,164 @@ class NexaAccessibilityService : AccessibilityService() {
         return if (active?.packageName?.toString() == packageName) null else active
     }
 
-    /** Rola uma vez: nó rolável maior ou gesto de deslizar. */
-    private fun scrollOnce(forward: Boolean, fraction: Float): Boolean {
-        val root = targetRoot()
+    /**
+     * Maior nó rolável da janela do aplicativo de baixo (o feed, não a
+     * fileira de chips): devolve o nó e os limites dele na tela.
+     */
+    private fun largestScrollable(): Pair<AccessibilityNodeInfo, Rect>? {
+        val root = targetRoot() ?: return null
+        val metrics = resources.displayMetrics
         var best: AccessibilityNodeInfo? = null
-        var bestArea = -1L
-        if (root != null) {
-            collectNodes(root) { node ->
-                if (node.isScrollable && node.isVisibleToUser) {
-                    val bounds = Rect()
-                    node.getBoundsInScreen(bounds)
-                    val area = bounds.width().toLong() * bounds.height()
-                    if (area > bestArea) {
-                        best = node
-                        bestArea = area
-                    }
+        var bestBounds: Rect? = null
+        var bestScore = -1L
+        collectNodes(root) { node ->
+            if (node.isScrollable && node.isVisibleToUser) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                val score = NexaScreenControl.scrollableScore(
+                    bounds.width(), bounds.height(),
+                    metrics.widthPixels, metrics.heightPixels
+                )
+                if (score > bestScore) {
+                    best = node
+                    bestBounds = Rect(bounds)
+                    bestScore = score
                 }
             }
         }
-        val action = if (forward) {
-            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-        } else {
-            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        }
-        if (best?.performAction(action) == true) return true
-        // Sem nó rolável que aceite: gesto no meio da tela. O gesto é
-        // assíncrono; quem chama confirma pelo conteúdo (auto rolagem).
+        val node = best ?: return null
+        return node to (bestBounds ?: Rect())
+    }
+
+    /** Dispara o arrastar grande; [onDone] = gesto terminou/cancelou. */
+    private fun dispatchSwipe(
+        forward: Boolean,
+        fraction: Float,
+        bounds: Rect?,
+        onDone: (Boolean) -> Unit
+    ): Boolean {
         return try {
             val metrics = resources.displayMetrics
-            val x = metrics.widthPixels / 2f
-            val height = metrics.heightPixels.toFloat()
-            val center = height * 0.5f
-            val half = height * fraction / 2f
+            val geometry = NexaScreenControl.swipeGeometry(
+                bounds?.left ?: 0, bounds?.top ?: 0,
+                bounds?.right ?: 0, bounds?.bottom ?: 0,
+                metrics.widthPixels, metrics.heightPixels,
+                fraction, forward
+            )
             val path = Path().apply {
-                if (forward) {
-                    moveTo(x, center + half)
-                    lineTo(x, center - half)
-                } else {
-                    moveTo(x, center - half)
-                    lineTo(x, center + half)
-                }
+                moveTo(geometry.startX, geometry.startY)
+                lineTo(geometry.endX, geometry.endY)
             }
             dispatchGesture(
                 GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 300L))
+                    .addStroke(
+                        GestureDescription.StrokeDescription(
+                            path, 0L,
+                            NexaScreenControl.swipeDurationMs(fraction)
+                        )
+                    )
                     .build(),
-                null, null
+                object : GestureResultCallback() {
+                    override fun onCompleted(
+                        gestureDescription: GestureDescription?
+                    ) {
+                        onDone(true)
+                    }
+
+                    override fun onCancelled(
+                        gestureDescription: GestureDescription?
+                    ) {
+                        onDone(false)
+                    }
+                },
+                mainHandler
             )
         } catch (_: Exception) {
             false
         }
     }
 
+    /**
+     * Rola uma vez e CONFERE se o conteúdo mudou.
+     *
+     * Correção do YouTube (2026-12-19): antes, ACTION_SCROLL_FORWARD
+     * no nó rolável tinha prioridade e retornava true avançando só
+     * um item do feed — "dá só uma mexida" — e o gesto nunca acontecia.
+     * Agora a ordem é: 1) arrastar grande ([fraction] da tela) dentro
+     * do maior nó rolável; 2) se o conteúdo visível não mudou,
+     * arrastar maior ainda; 3) só então ACTION_SCROLL_* como reserva
+     * (aplicativo que ignora gesto). [onDone] recebe se mudou de
+     * verdade; sem mudança = provavelmente fim/topo.
+     *
+     * [escalate] falso = uma tentativa só (busca de elemento em
+     * automação, para não pular por cima do alvo).
+     */
+    private fun scrollOnceVerified(
+        forward: Boolean,
+        fraction: Float,
+        escalate: Boolean = true,
+        onDone: (Boolean) -> Unit
+    ) {
+        val before = screenSignature()
+        fun changed() = screenSignature() != before
+
+        fun actionFallback() {
+            val target = largestScrollable()?.first
+            val action = if (forward) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            }
+            val accepted = try {
+                target?.performAction(action) == true
+            } catch (_: Exception) {
+                false
+            }
+            if (!accepted) {
+                onDone(changed())
+                return
+            }
+            mainHandler.postDelayed({ onDone(changed()) }, 550L)
+        }
+
+        fun swipeAttempt(attemptFraction: Float, isRetry: Boolean) {
+            val bounds = largestScrollable()?.second
+            val dispatched = dispatchSwipe(
+                forward, attemptFraction, bounds
+            ) { completed ->
+                if (!completed) {
+                    // Gesto cancelado (outro toque no meio): reserva.
+                    if (escalate) actionFallback() else onDone(changed())
+                    return@dispatchSwipe
+                }
+                // Espera assentar/carregar antes de conferir.
+                mainHandler.postDelayed({
+                    when {
+                        changed() -> onDone(true)
+                        escalate && !isRetry -> swipeAttempt(
+                            NexaScreenControl.escalatedFraction(
+                                attemptFraction
+                            ),
+                            isRetry = true
+                        )
+                        escalate -> actionFallback()
+                        else -> onDone(false)
+                    }
+                }, 600L)
+            }
+            if (!dispatched) {
+                if (escalate) actionFallback() else onDone(changed())
+            }
+        }
+
+        swipeAttempt(fraction, isRetry = false)
+    }
+
     /** Rola repetindo até o conteúdo parar de mudar (fim/topo) ou teto. */
     private fun scrollToEdge(forward: Boolean, onResult: (Boolean, String) -> Unit) {
         var steps = 0
-        var lastSignature = screenSignature()
         fun step() {
-            if (steps >= 40) {
+            if (steps >= 30) {
                 onResult(
                     true,
                     if (forward) "Rolei bastante; se ainda não é o fim, peça de novo."
@@ -1451,20 +1572,18 @@ class NexaAccessibilityService : AccessibilityService() {
                 return
             }
             steps++
-            scrollOnce(forward, fraction = 0.75f)
-            mainHandler.postDelayed({
-                val signature = screenSignature()
-                if (signature == lastSignature) {
+            scrollOnceVerified(forward, fraction = 0.80f) { changed ->
+                if (!changed) {
                     onResult(
                         true,
                         if (forward) "Cheguei ao fim da tela."
                         else "Cheguei ao topo da tela."
                     )
                 } else {
-                    lastSignature = signature
-                    step()
+                    // Pausa curta para o próximo lote carregar.
+                    mainHandler.postDelayed({ step() }, 350L)
                 }
-            }, 450L)
+            }
         }
         step()
     }
@@ -1472,13 +1591,14 @@ class NexaAccessibilityService : AccessibilityService() {
     private fun startAutoScroll() {
         autoScrollRunning = true
         autoScrollUnchanged = 0
-        autoScrollLastSignature = screenSignature()
         val generation = ++autoScrollGeneration
         showAutomationNotification(
             "Auto rolagem ligada — diga “para de rolar”",
             recording = false
         )
-        scheduleAutoScroll(generation)
+        // Primeira rolada quase imediata (a faixa já fechou); as
+        // seguintes respeitam a pausa do nível para carregar.
+        scheduleAutoScroll(generation, initialDelayMs = 250L)
     }
 
     fun stopAutoScroll(): Boolean {
@@ -1489,7 +1609,10 @@ class NexaAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private fun scheduleAutoScroll(generation: Int) {
+    private fun scheduleAutoScroll(
+        generation: Int,
+        initialDelayMs: Long? = null
+    ) {
         val (interval, fraction) =
             NexaScreenControl.AUTO_SCROLL_SPEEDS[
                 NexaScreenControl.clampSpeedLevel(autoScrollLevel)
@@ -1498,18 +1621,14 @@ class NexaAccessibilityService : AccessibilityService() {
             if (!autoScrollRunning || generation != autoScrollGeneration) {
                 return@postDelayed
             }
-            scrollOnce(forward = true, fraction = fraction)
-            // Confere se o conteúdo mudou; duas vezes igual = fim.
-            mainHandler.postDelayed({
+            scrollOnceVerified(forward = true, fraction = fraction) { changed ->
                 if (!autoScrollRunning || generation != autoScrollGeneration) {
-                    return@postDelayed
+                    return@scrollOnceVerified
                 }
-                val signature = screenSignature()
-                if (signature == autoScrollLastSignature) {
-                    autoScrollUnchanged++
-                } else {
+                if (changed) {
                     autoScrollUnchanged = 0
-                    autoScrollLastSignature = signature
+                } else {
+                    autoScrollUnchanged++
                 }
                 if (autoScrollUnchanged >= 2) {
                     stopAutoScroll()
@@ -1520,21 +1639,24 @@ class NexaAccessibilityService : AccessibilityService() {
                 } else {
                     scheduleAutoScroll(generation)
                 }
-            }, 420L)
-        }, interval)
+            }
+        }, initialDelayMs ?: interval)
     }
 
-    /** Assinatura barata do conteúdo visível, para detectar fim/topo. */
+    /**
+     * Assinatura barata do conteúdo visível, para detectar mudança e
+     * fim/topo. Só rótulos, SEM posição: uma "mexidinha" que mantém
+     * os mesmos itens na tela conta como não mudou (é o que dispara
+     * a escalada do gesto), e o quique no fim não finge progresso.
+     */
     private fun screenSignature(): String {
         val root = targetRoot() ?: return ""
         val parts = mutableListOf<String>()
         collectNodes(root) { node ->
-            if (parts.size < 60 && node.isVisibleToUser) {
+            if (parts.size < 80 && node.isVisibleToUser) {
                 val label = nodeLabel(node)
-                if (label.isNotBlank()) {
-                    val bounds = Rect()
-                    node.getBoundsInScreen(bounds)
-                    parts.add("$label@${bounds.top}")
+                if (label.isNotBlank() && parts.lastOrNull() != label) {
+                    parts.add(label)
                 }
             }
         }
@@ -2008,38 +2130,18 @@ class NexaAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Rola a tela para baixo: nó rolável ou gesto de deslizar. */
+    /**
+     * Rola a tela para baixo procurando elemento (automação): gesto
+     * de 55% dentro do maior nó rolável da janela do app de baixo,
+     * sem escalada para não pular por cima do alvo. Antes pegava o
+     * primeiro nó rolável da janela ativa e ACTION_SCROLL_FORWARD,
+     * que no feed do YouTube avança só um item.
+     */
     private fun scrollScreenForward() {
         try {
-            val root = rootInActiveWindow
-            var scrolled = false
-            if (root != null) {
-                collectNodes(root) { node ->
-                    if (!scrolled && node.isScrollable &&
-                        node.performAction(
-                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        )
-                    ) {
-                        scrolled = true
-                    }
-                }
-            }
-            if (!scrolled) {
-                val metrics = resources.displayMetrics
-                val x = metrics.widthPixels / 2f
-                val path = Path().apply {
-                    moveTo(x, metrics.heightPixels * 0.72f)
-                    lineTo(x, metrics.heightPixels * 0.32f)
-                }
-                dispatchGesture(
-                    GestureDescription.Builder()
-                        .addStroke(
-                            GestureDescription.StrokeDescription(path, 0L, 280L)
-                        )
-                        .build(),
-                    null, null
-                )
-            }
+            scrollOnceVerified(
+                forward = true, fraction = 0.55f, escalate = false
+            ) { }
         } catch (_: Exception) {
             // Sem rolagem, o passo falha pelo timeout com motivo honesto.
         }
