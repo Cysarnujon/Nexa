@@ -163,6 +163,9 @@ open class MainActivity : AppCompatActivity() {
     private var suggestionsContainer: LinearLayout? = null
     private var smartHomeContainer: LinearLayout? = null
     private var wakeWordStatusView: TextView? = null
+    private var aiStatusView: TextView? = null
+    private var aiKeyInput: EditText? = null
+    private var aiSwitch: Switch? = null
     // Estados ✅/⚪ das concessões para abrir a faixa sem toque.
     private val wakeGrantStateViews = mutableMapOf<String, TextView>()
     private var schedulesContainer: LinearLayout? = null
@@ -673,6 +676,7 @@ open class MainActivity : AppCompatActivity() {
         if (index == 2) {
             renderServiceStatus()
             renderWakeWordStatus()
+            renderAiStatus()
         }
         if (index == 1) renderTvStatus()
         if (index == 3) {
@@ -1165,6 +1169,107 @@ open class MainActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, 0)
         }
         accessCard.addView(wakeWordStatusView)
+
+        // Reserva de IA (Gemini) com a chave do próprio Fernando.
+        // A base continua regra local; a IA só entra quando o parser
+        // não entende, ou no pedido explícito "pergunta pra IA ...".
+        accessCard.addView(label(
+            "🤖 IA (Gemini) — reserva quando eu não entender", 17f,
+            COLOR_TEXT, bold = true
+        ).apply { setPadding(0, dp(22), 0, dp(6)) })
+        accessCard.addView(label(
+            "Opcional e desligada até você colar sua chave. Como criar " +
+                "de graça: abra aistudio.google.com/apikey no navegador, " +
+                "entre com sua conta Google, toque em “Create API key” " +
+                "e copie a chave. Cole abaixo e toque em Salvar chave. " +
+                "Ela fica só neste aparelho, criptografada, e nunca " +
+                "entra no APK.\n" +
+                "Quando é chamada: só na frase que as regras não " +
+                "entenderem, ou quando você disser “pergunta pra IA …” " +
+                "/ “Nexa, pensa …”. Aí a frase (com contexto mínimo: " +
+                "comandos que eu sei, memória se estiver ligada e a " +
+                "conversa recente) vai para o Google. Aviso honesto: " +
+                "no plano gratuito o Google pode usar esse conteúdo " +
+                "para melhorar os produtos dele. Frase com cara de " +
+                "senha/token/cartão eu nem envio.",
+            13f, COLOR_MUTED
+        ))
+        aiKeyInput = textField("Cole aqui a chave do AI Studio").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        accessCard.addView(aiKeyInput)
+        val aiButtonsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        aiButtonsRow.addView(actionButton("Salvar chave", accent = true).apply {
+            setOnClickListener {
+                val typed = aiKeyInput?.text?.toString().orEmpty().trim()
+                if (typed.isEmpty()) {
+                    respond("Cole a chave primeiro, depois toque em Salvar chave.", record = false)
+                } else if (NexaAiStore.saveKey(this@MainActivity, typed)) {
+                    aiKeyInput?.text?.clear()
+                    respond(
+                        "Chave guardada neste aparelho e IA ligada. " +
+                            "Toque em Testar chave para confirmar.",
+                        record = false
+                    )
+                    renderAiStatus()
+                } else {
+                    respond(
+                        "Não consegui guardar a chave com segurança " +
+                            "neste aparelho. Tente de novo.",
+                        record = false
+                    )
+                }
+            }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        aiButtonsRow.addView(actionButton("Testar chave").apply {
+            setOnClickListener { testAiKey() }
+        }, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = dp(10) })
+        accessCard.addView(aiButtonsRow)
+        val aiRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        aiRow.addView(
+            label("Usar IA quando não entender", 16f, COLOR_TEXT),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        aiSwitch = Switch(this).apply {
+            isChecked = NexaAiStore.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                if (checked && !NexaAiStore.hasKey(this@MainActivity)) {
+                    isChecked = false
+                    respond(
+                        "Cole e salve a chave primeiro; sem chave a IA " +
+                            "fica desligada.",
+                        record = false
+                    )
+                } else {
+                    NexaAiStore.setEnabled(this@MainActivity, checked)
+                    renderAiStatus()
+                }
+            }
+        }
+        aiRow.addView(aiSwitch)
+        accessCard.addView(aiRow)
+        accessCard.addView(actionButton("Apagar chave").apply {
+            setOnClickListener {
+                NexaAiStore.clearKey(this@MainActivity)
+                respond("Chave apagada deste aparelho e IA desligada.", record = false)
+                renderAiStatus()
+            }
+        }.apply { setPadding(0, dp(8), 0, 0) })
+        aiStatusView = label("", 13f, COLOR_MUTED).apply {
+            setPadding(0, dp(8), 0, 0)
+        }
+        accessCard.addView(aiStatusView)
+        renderAiStatus()
 
         // Diagnóstico recolhível do segurar-volume/botão flutuante.
         wakeDiagnosticView = label("", 13f, COLOR_MUTED).apply {
@@ -2894,6 +2999,7 @@ open class MainActivity : AppCompatActivity() {
                 is NexaCommand.TvPower -> 2_800L
                 is NexaCommand.TvOpenApp -> 2_000L
                 is NexaCommand.OpenApp -> 1_400L
+                is NexaCommand.AskAi -> 15_000L
                 else -> 900L
             }
             mainHandler.postDelayed({
@@ -3514,6 +3620,7 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.TvPower -> 2_800L
             is NexaCommand.TvOpenApp -> 2_000L
             is NexaCommand.OpenApp -> 1_600L
+            is NexaCommand.AskAi -> 15_000L
             else -> 900L
         }
         waitStepResult(collector, before, delay, done)
@@ -4278,6 +4385,7 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.Calculator -> respond(NexaQuestions.calculatorAnswer(command))
             is NexaCommand.UnitConversion -> respond(NexaQuestions.conversionAnswer(command))
             is NexaCommand.GeneralQuestion -> answerGeneralQuestion(command)
+            is NexaCommand.AskAi -> askAi(command.prompt, explicit = true, original = raw)
             is NexaCommand.WhatTime -> respond(whatTimeText())
             is NexaCommand.WhatDate -> respond(whatDateText())
             is NexaCommand.WhatDay -> respond(whatDayText())
@@ -4294,7 +4402,20 @@ open class MainActivity : AppCompatActivity() {
                     runRoutine(routine)
                     return
                 }
-                registerUnknown(command.original.ifBlank { raw })
+                val phrase = command.original.ifBlank { raw }
+                // Reserva de IA: só aqui, no que a regra não entendeu
+                // (rotina própria pelo nome já teve a chance acima).
+                if (NexaAiLogic.shouldCall(
+                        enabled = NexaAiStore.isEnabled(this),
+                        hasKey = NexaAiStore.hasKey(this),
+                        parserUnderstood = false,
+                        explicit = false
+                    ) && !NexaAiLogic.looksSensitive(phrase)
+                ) {
+                    askAi(phrase, explicit = false, original = raw)
+                    return
+                }
+                registerUnknown(phrase)
                 respond(
                     "Ainda não sei fazer isso. Tente algo como “liga a TV”, " +
                         "“abre o WhatsApp”, “alarme para as 7” ou diga “ajuda” " +
@@ -4302,6 +4423,141 @@ open class MainActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    // ---- reserva de IA (Gemini, chave do Fernando) ---------------------------
+
+    private fun renderAiStatus() {
+        val view = aiStatusView ?: return
+        val masked = NexaAiStore.maskedKey(this)
+        val calls = NexaAiStore.callsToday(this)
+        view.text = when {
+            masked == null ->
+                "Sem chave guardada: a IA fica desligada e tudo " +
+                    "funciona pelas regras locais. Chamadas hoje: $calls."
+            NexaAiStore.isEnabled(this) ->
+                "Chave guardada ($masked), IA ligada. Chamadas hoje: " +
+                    "$calls. Se bater o limite gratuito, eu aviso e as " +
+                    "regras locais continuam."
+            else ->
+                "Chave guardada ($masked), IA desligada no interruptor. " +
+                    "Chamadas hoje: $calls."
+        }
+        aiSwitch?.let { switch ->
+            val enabled = NexaAiStore.isEnabled(this)
+            if (switch.isChecked != enabled) switch.isChecked = enabled
+        }
+    }
+
+    private fun testAiKey() {
+        if (!NexaAiStore.hasKey(this)) {
+            respond("Cole e salve a chave primeiro, depois teste.", record = false)
+            return
+        }
+        respond("Testando a chave da IA…", record = false)
+        Thread {
+            val result = NexaGeminiClient.testKey(this)
+            runOnUiThread {
+                when (result) {
+                    is NexaAiCall.Ok -> respond(
+                        "Chave funcionando: a IA respondeu. É só falar; " +
+                            "se eu não entender pelas regras, ela entra.",
+                        record = false
+                    )
+                    is NexaAiCall.Failed -> respond(result.message, record = false)
+                }
+                renderAiStatus()
+            }
+        }.start()
+    }
+
+    /**
+     * Pergunta à IA fora da thread principal. Comando sugerido volta
+     * pelo executor normal (mesmas confirmações de sempre); resposta
+     * é falada; falha registra a frase nas não entendidas para ensinar.
+     */
+    private fun askAi(prompt: String, explicit: Boolean, original: String) {
+        if (!NexaAiStore.hasKey(this)) {
+            registerUnknown(original)
+            respond(
+                "A IA ainda não tem chave. Crie a sua grátis em " +
+                    "aistudio.google.com/apikey e cole na aba " +
+                    "Acessibilidade, seção IA. Guardei a frase nas não entendidas."
+            )
+            return
+        }
+        if (!NexaAiStore.isEnabled(this)) {
+            registerUnknown(original)
+            respond(
+                "A IA está desligada no interruptor da aba " +
+                    "Acessibilidade, seção IA. Guardei a frase nas não entendidas."
+            )
+            return
+        }
+        if (NexaAiLogic.looksSensitive(prompt)) {
+            registerUnknown(original)
+            respond(
+                "Isso tem cara de senha ou dado sensível, então não " +
+                    "enviei para a IA. Guardei a frase só neste aparelho."
+            )
+            return
+        }
+        respond("Pensando com a IA…", record = false)
+        val commandPhrases = NexaCommandLibrary.categories
+            .flatMap { it.subcategories }
+            .flatMap { it.commands }
+            .mapNotNull { it.phrase }
+            .filter { it.isNotBlank() }
+            .distinct() +
+            routines.map { it.name } + customActions.map { it.name }
+        val memorySummary = if (NexaMemoryStore.isEnabled(this)) {
+            NexaMemoryStore.summaryText(this)
+        } else {
+            null
+        }
+        val recent = history.take(4).reversed()
+        Thread {
+            val result = NexaGeminiClient.ask(
+                this, prompt, commandPhrases, memorySummary, recent
+            )
+            runOnUiThread {
+                renderAiStatus()
+                when (result) {
+                    is NexaAiCall.Ok -> when (val ai = result.result) {
+                        is NexaAiResult.Command -> {
+                            // Se a IA devolver frase que a regra também
+                            // não entende, não entra em laço: registra.
+                            if (CommandParser.parse(ai.phrase) is NexaCommand.Unknown &&
+                                NexaRoutineStore.findBySpokenName(routines, ai.phrase) == null &&
+                                NexaCustomActionStore.findBySpokenName(customActions, ai.phrase) == null
+                            ) {
+                                registerUnknown(original)
+                                respond(
+                                    "A IA sugeriu “${ai.phrase}”, mas eu " +
+                                        "ainda não sei executar isso. " +
+                                        "Guardei a frase nas não entendidas."
+                                )
+                            } else {
+                                lastHeard = original
+                                executeCommand(ai.phrase)
+                            }
+                        }
+                        is NexaAiResult.Answer -> respond(ai.text, heard = original)
+                        NexaAiResult.Invalid -> {
+                            registerUnknown(original)
+                            respond(
+                                "A IA não respondeu de um jeito utilizável. " +
+                                    "Guardei a frase nas não entendidas."
+                            )
+                        }
+                    }
+                    is NexaAiCall.Failed -> {
+                        registerUnknown(original)
+                        respond(result.message, heard = original)
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun registerUnknown(phrase: String) {

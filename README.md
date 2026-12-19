@@ -342,8 +342,36 @@ Nexa avisa e sugere aumentar/diminuir.
 | Alarmes exatos (`SCHEDULE_EXACT_ALARM`) + boot (`RECEIVE_BOOT_COMPLETED`) | Rotina agendada no horário certo e reagendada ao reiniciar o celular |
 
 Nada sai do aparelho além do reconhecimento de voz do próprio Android
-(que pode usar a nuvem do Google, conforme o aparelho) e das buscas que
-você pedir. Sem conta, sem servidor do Nexa, sem telemetria.
+(que pode usar a nuvem do Google, conforme o aparelho), das buscas que
+você pedir e — só se você colar sua chave e ligar — da frase que as
+regras não entenderem, enviada ao Gemini (ver abaixo). Sem conta do
+Nexa, sem servidor do Nexa, sem telemetria.
+
+## IA como reserva (Gemini, chave sua)
+
+A base continua regra local, rápida e offline. A IA é opcional,
+desligada até você colar sua chave, e só entra quando o Nexa não
+entende a frase — ou quando você força com “pergunta pra IA …” /
+“Nexa, pensa …”. Se a IA reconhecer um comando, ele executa pelo
+caminho normal; se for pergunta, ela responde curto em voz.
+
+Como criar a chave de graça:
+
+1. Abra **aistudio.google.com/apikey** no navegador e entre com sua
+   conta Google.
+2. Toque em **Create API key** e copie a chave.
+3. No Nexa: aba **Acessibilidade** → seção **IA (Gemini)** → cole a
+   chave → **Salvar chave** → **Testar chave**.
+
+A chave fica só neste aparelho, criptografada (AndroidKeyStore),
+mostrada mascarada, com botão para apagar e contador de chamadas do
+dia. Nunca vai embutida no APK. Modelo: `gemini-3.5-flash-lite`
+(plano gratuito do AI Studio). Aviso honesto: no plano gratuito o
+Google pode usar o conteúdo enviado para melhorar os produtos dele;
+por isso só a frase não entendida (ou a pergunta explícita) sai do
+aparelho, com contexto mínimo, e frase com cara de senha/token/
+cartão/CPF nem é enviada. Se bater o limite gratuito (erro 429), o
+Nexa avisa e as regras locais continuam funcionando.
 
 ## Fases futuras
 
@@ -351,9 +379,6 @@ você pedir. Sem conta, sem servidor do Nexa, sem telemetria.
 - **Acessibilidade avançada**: tocar em botões de outros apps, ler a
   tela e executar fluxos ("manda mensagem para…"), fechar aplicativo,
   atender/recusar chamada.
-- **IA como reserva**: quando a regra não entender, perguntar a um
-  modelo (com chave do próprio usuário) e transformar a resposta em
-  ação — mantendo as regras como caminho principal, rápido e offline.
 - **Palavra de ativação** ("ei, Nexa") com escuta de baixo consumo
   de verdade (DSP dedicado) — hoje é o detector local sherpa-onnx.
 - Integração com o Teclado Barra Pro, o app de anotações e o Nexus

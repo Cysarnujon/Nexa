@@ -1130,4 +1130,66 @@ class CommandParserTest {
         assertTrue(parse("pausa a música") is NexaCommand.MediaControl)
         assertTrue(parse("próxima música") is NexaCommand.MediaControl)
     }
+
+    // ------------------------------------------------- reserva de IA (Gemini)
+
+    @Test
+    fun iaExplicitaForcaMesmoComandoConhecido() {
+        assertEquals(
+            NexaCommand.AskAi("liga a lanterna"),
+            parse("pergunta pra IA liga a lanterna")
+        )
+        assertEquals(
+            NexaCommand.AskAi("qual a capital da franca"),
+            parse("Nexa, pensa: qual a capital da França?")
+        )
+        assertEquals(
+            NexaCommand.AskAi("o que e fotossintese"),
+            parse("pergunta para a inteligência artificial o que é fotossíntese")
+        )
+        // Sem gatilho, comando conhecido continua local; gatilho sem
+        // resto não vira pedido vazio.
+        assertTrue(parse("liga a lanterna") is NexaCommand.Flashlight)
+        assertUnknown("pergunta pra ia")
+    }
+
+    @Test
+    fun decisaoDeQuandoChamarIa() {
+        // Só no Unknown, só ligada e com chave; explícito força.
+        assertTrue(NexaAiLogic.shouldCall(true, true, parserUnderstood = false, explicit = false))
+        assertTrue(!NexaAiLogic.shouldCall(true, true, parserUnderstood = true, explicit = false))
+        assertTrue(NexaAiLogic.shouldCall(true, true, parserUnderstood = true, explicit = true))
+        assertTrue(!NexaAiLogic.shouldCall(false, true, parserUnderstood = false, explicit = true))
+        assertTrue(!NexaAiLogic.shouldCall(true, false, parserUnderstood = false, explicit = true))
+        // Segredo não sai do aparelho.
+        assertTrue(NexaAiLogic.looksSensitive("minha senha do banco e 1234"))
+        assertTrue(NexaAiLogic.looksSensitive("meu cpf 12345678901"))
+        assertTrue(!NexaAiLogic.looksSensitive("liga a lanterna por favor"))
+    }
+
+    @Test
+    fun parseDaRespostaJsonDaIa() {
+        assertEquals(
+            NexaAiResult.Command("liga a lanterna"),
+            NexaAiLogic.parseModelJson(
+                "{\"tipo\":\"comando\",\"comando\":\"liga a lanterna\"}"
+            )
+        )
+        assertEquals(
+            NexaAiResult.Answer("Paris é a capital da França."),
+            NexaAiLogic.parseModelJson(
+                "```json\n{\"tipo\":\"resposta\",\"resposta\":\"Paris é a capital da França.\"}\n```"
+            )
+        )
+        // Comando destrutivo/de terceiros vindo da IA é barrado.
+        assertEquals(
+            NexaAiResult.Invalid,
+            NexaAiLogic.parseModelJson(
+                "{\"tipo\":\"comando\",\"comando\":\"desinstala o whatsapp\"}"
+            )
+        )
+        assertEquals(NexaAiResult.Invalid, NexaAiLogic.parseModelJson("não sei"))
+        assertEquals(NexaAiResult.Invalid, NexaAiLogic.parseModelJson(null))
+        assertEquals("AIza…wxyz", NexaAiLogic.maskKey("AIza1234567890wxyz"))
+    }
 }

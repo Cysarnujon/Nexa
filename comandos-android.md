@@ -254,7 +254,6 @@ nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
 - ✅ Casa inteligente HTTP local: modelos lâmpada/tomada/Tasmota/
   Shelly/WLED + descoberta mDNS na rede local.
 - ✅ Sugestões proativas (só sugestão, nunca executa sozinho).
-- ⏳ IA gratuita opcional continua fora, por decisão anterior.
 
 
 ## 17. YouTube no celular
@@ -269,3 +268,14 @@ nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
 | Volume do vídeo, silenciar/ativar som | ✅ | Fluxo de mídia do celular |
 | Tela cheia, legendas, curtir/descurtir, inscrever-se, favoritos, compartilhar, descrição | 🔐 | Acessibilidade toca no botão visível; se não estiver na tela, avisa |
 | Velocidade, repetir/aleatório, modo ambiente, primeiro resultado | 🔐 | Depende da tela/menu atual do YouTube |
+
+## 18. IA como reserva (Gemini, chave do Fernando)
+
+| Comando | Estado | Observação |
+| --- | --- | --- |
+| Frase que as regras não entendem | 🔐 | Vai pra IA só com chave colada e interruptor ligado; comando sugerido executa pelo caminho normal |
+| “Pergunta pra IA …” | 🔐 | Força a IA mesmo se a frase parecesse comando conhecido |
+| “Nexa, pensa …” | 🔐 | Mesmo efeito de forçar a IA |
+| Criar a chave | — | aistudio.google.com/apikey → Create API key → colar na aba Acessibilidade, seção IA → Salvar → Testar |
+| Privacidade | — | Chave só no aparelho, criptografada e mascarada; contexto mínimo; segredo (senha/token/cartão/CPF) não é enviado; plano gratuito pode ser usado pelo Google para melhorar produtos |
+| Limite | — | Contador de chamadas do dia na tela; erro 429 é avisado e as regras locais continuam |

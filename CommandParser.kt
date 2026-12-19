@@ -151,6 +151,10 @@ sealed class NexaCommand {
     // currency = moeda ("dolar") ou conversão ("10 dolares para reais");
     // news = tema ou "hoje"; translate = "termo|idioma" ("bom dia|ingles").
     data class GeneralQuestion(val kind: String, val query: String) : NexaCommand()
+    // Reserva de IA explícita: "pergunta pra IA ..." / "pensa: ..." /
+    // "Nexa, pensa ..." força o Gemini mesmo que a frase parecesse um
+    // comando conhecido. prompt normalizado (sem acento/caixa).
+    data class AskAi(val prompt: String) : NexaCommand()
     object WhatTime : NexaCommand()
     object WhatDate : NexaCommand()
     object WhatDay : NexaCommand()
@@ -186,6 +190,9 @@ object CommandParser {
 
     /** Cadeia estrita (frases conhecidas). Null = ninguém reconheceu. */
     private fun parseStrict(text: String, raw: String): NexaCommand? {
+        // IA explícita primeiro: "pergunta pra IA liga a lanterna" é
+        // para a IA pensar, não para executar direto pela regra.
+        parseAskAi(text)?.let { return it }
         parseInfo(text)?.let { return it }
         // Perguntas ancoradas no início da frase ("como está o clima",
         // "quanto é 2+2", "converte 10 km..."): não roubam memória/busca/
@@ -1318,6 +1325,30 @@ object CommandParser {
     }
 
     // ------------------------------------------------------- hora/data/ajuda
+
+    /**
+     * Formas inequívocas de forçar a IA: "pergunta pra IA ...",
+     * "pergunta para a inteligência artificial ...", "pensa ..." e
+     * "Nexa, pensa ..." (o "nexa" inicial já sai no stripAffixes).
+     * Sem resto depois do gatilho não é pedido: continua o fluxo normal.
+     */
+    private fun parseAskAi(text: String): NexaCommand? {
+        val prefixes = listOf(
+            "pergunta pra inteligencia artificial",
+            "pergunta para a inteligencia artificial",
+            "pergunta pra ia", "pergunta para a ia", "pergunta a ia",
+            "fala com a ia", "pensa ai", "pensa"
+        )
+        for (prefix in prefixes) {
+            if (text == prefix) return null
+            if (text.startsWith("$prefix ")) {
+                val prompt = text.removePrefix(prefix).trim()
+                    .removePrefix("sobre ").trim()
+                if (prompt.isNotEmpty()) return NexaCommand.AskAi(prompt)
+            }
+        }
+        return null
+    }
 
     private fun parseInfo(text: String): NexaCommand? {
         val help = setOf(

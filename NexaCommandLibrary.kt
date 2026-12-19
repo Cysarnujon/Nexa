@@ -438,6 +438,30 @@ object NexaCommandLibrary {
             )
         ),
         NexaLibraryCategory(
+            "IA (Gemini)", "🤖",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Reserva quando não entender",
+                    listOf(
+                        model(
+                            "Perguntar pra IA", "pergunta pra ia ",
+                            "Força a IA; precisa da sua chave do AI Studio " +
+                                "na aba Acessibilidade, seção IA"
+                        ),
+                        model(
+                            "Nexa, pensa", "pensa ",
+                            "Mesmo efeito: “Nexa, pensa …” força a IA"
+                        ),
+                        lock(
+                            "Frase não entendida vai pra IA", "pergunta pra ia o que voce sabe fazer",
+                            "Automático, só com chave colada e interruptor " +
+                                "ligado; sem chave, tudo segue pelas regras locais"
+                        )
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
             "Apps", "🧩",
             listOf(
                 NexaLibrarySubcategory(
