@@ -262,6 +262,8 @@ open class MainActivity : AppCompatActivity() {
     private var actionNameInput: EditText? = null
     private var actionStepsInput: EditText? = null
     private var actionImportInput: EditText? = null
+    private var visualBlocksContainer: LinearLayout? = null
+    private var recordedPathsContainer: LinearLayout? = null
 
     private var pendingCallName: String? = null
     private var pendingContactAction: String = "call"
@@ -348,6 +350,7 @@ open class MainActivity : AppCompatActivity() {
         // (acessibilidade / acesso a notificações / concessões da
         // palavra-chave para abrir a faixa sem toque).
         if (::accessibilityStatusView.isInitialized) renderServiceStatus()
+        if (recordedPathsContainer != null) renderRecordedPaths()
         if (wakeWordStatusView != null) renderWakeWordStatus()
         // Voltou da tela de alarmes exatos: reagenda com a permissão nova.
         if (::prefs.isInitialized) {
@@ -1063,6 +1066,25 @@ open class MainActivity : AppCompatActivity() {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(10) })
         accessCard.addView(automationButtonsRow)
+
+        // Caminhos gravados: listar, executar e editar passo a passo
+        // (trocar nome/texto, inserir espera/digitação/condição,
+        // apagar e reordenar) sem gravar de novo.
+        accessCard.addView(label(
+            "🛤️ Caminhos gravados", 16f, COLOR_TEXT, bold = true
+        ).apply { setPadding(0, dp(16), 0, dp(4)) })
+        accessCard.addView(label(
+            "Toque em “Editar passos” para ajustar um caminho: trocar " +
+                "o nome do botão ou o texto digitado, inserir espera, " +
+                "digitação ou “se aparecer X, toca; senão, volta”, " +
+                "apagar e reordenar passos.",
+            13f, COLOR_MUTED
+        ))
+        recordedPathsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        accessCard.addView(recordedPathsContainer)
+        renderRecordedPaths()
 
         // Assistente padrão do Android: gesto/botão do sistema abre a
         // mesma faixa já ouvindo. Quem escolhe é o Fernando na tela
@@ -3139,7 +3161,11 @@ open class MainActivity : AppCompatActivity() {
         }
         root.addView(label("⚡ Ações personalizadas", 18f, COLOR_TEXT, bold = true))
         root.addView(label(
-            "Monte a sua ação com blocos simples, um por linha. O nome é a " +
+            "Monte a sua ação com blocos — no editor visual ou um por " +
+                "linha no texto. Tem bloco de tela de qualquer app " +
+                "(tocar, digitar, rolar até achar, esperar aparecer, " +
+                "ler valor), variável, conta, se/senão e repetir: dá " +
+                "para criar o que ainda não existe, sem IA. O nome é a " +
                 "frase que você fala para executar (ex.: “hora de focar”). " +
                 "Também dá para tocar em Executar, usar dentro de uma rotina " +
                 "(passo = nome da ação) ou ensinar outra frase para ela.",
@@ -3192,6 +3218,54 @@ open class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(8) })
         editor.addView(editorButtons)
+
+        // Editor visual: montar tocando nos blocos, com campo quando
+        // precisa, reordenar (↑ ↓), editar (✏️) e apagar (🗑). Ele
+        // escreve as mesmas linhas do campo de texto acima — os dois
+        // jeitos montam a mesma ação; nada foi removido.
+        editor.addView(label(
+            "🧩 Editor visual de blocos", 16f, COLOR_TEXT, bold = true
+        ).apply { setPadding(0, dp(16), 0, dp(4)) })
+        editor.addView(label(
+            "Toque em “＋ Bloco”, escolha e preencha. Reordene com " +
+                "↑ ↓. No “se” e no “repetir”, os blocos de dentro " +
+                "ficam entre a abertura e o “fim” — mova o “fim” " +
+                "para depois deles. O campo de texto acima continua " +
+                "valendo como alternativa.",
+            13f, COLOR_MUTED
+        ))
+        visualBlocksContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        editor.addView(visualBlocksContainer)
+        editor.addView(actionButton("＋ Bloco", accent = true).apply {
+            setOnClickListener { showVisualBlockCatalog() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+        // Texto editado à mão reflete nos blocos (com respiro).
+        var visualRefresh: Runnable? = null
+        actionStepsInput?.addTextChangedListener(
+            object : android.text.TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?, start: Int, count: Int, after: Int
+                ) = Unit
+
+                override fun onTextChanged(
+                    s: CharSequence?, start: Int, before: Int, count: Int
+                ) = Unit
+
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    visualRefresh?.let { mainHandler.removeCallbacks(it) }
+                    val refresh = Runnable { renderVisualBlocks() }
+                    visualRefresh = refresh
+                    mainHandler.postDelayed(refresh, 700)
+                }
+            }
+        )
+        renderVisualBlocks()
+
         editor.addView(label(NexaActionBlocks.HELP_TEXT, 12f, COLOR_MUTED).apply {
             setPadding(0, dp(12), 0, 0)
         })
@@ -3311,6 +3385,7 @@ open class MainActivity : AppCompatActivity() {
         editingActionId = action?.id
         actionNameInput?.setText(action?.name ?: "")
         actionStepsInput?.setText(action?.steps?.joinToString("\n") ?: "")
+        renderVisualBlocks()
         actionNameInput?.requestFocus()
         respond(
             if (action == null) {
@@ -3399,6 +3474,482 @@ open class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---- editor visual de blocos ------------------------------------------
+    // Monta a ação tocando nos blocos; escreve as mesmas linhas do
+    // campo de texto (que continua como alternativa).
+
+    private fun editorStepLines(): MutableList<String> =
+        actionStepsInput?.text?.toString()
+            ?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.toMutableList() ?: mutableListOf()
+
+    private fun setEditorStepLines(lines: List<String>) {
+        val joined = lines.joinToString("\n")
+        actionStepsInput?.setText(joined)
+        actionStepsInput?.setSelection(joined.length)
+        renderVisualBlocks()
+    }
+
+    private fun renderVisualBlocks() {
+        val container = visualBlocksContainer ?: return
+        container.removeAllViews()
+        val lines = editorStepLines()
+        if (lines.isEmpty()) {
+            container.addView(label(
+                "Nenhum bloco ainda. Toque em “＋ Bloco” para começar.",
+                13f, COLOR_MUTED
+            ).apply { setPadding(0, dp(8), 0, 0) })
+            return
+        }
+        lines.forEachIndexed { index, line ->
+            val indent = when {
+                line.startsWith("se:", ignoreCase = true) ||
+                    CommandParser.normalize(line).startsWith("repetir") -> 0
+                CommandParser.normalize(line) in
+                    listOf("senao", "fim se", "fim repetir") -> 0
+                else -> 1
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg(COLOR_SURFACE_ALT, 12)
+                setPadding(dp(10), dp(6), dp(6), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(6)
+                    leftMargin = dp(indent * 18)
+                }
+            }
+            row.addView(
+                label("${index + 1}. $line", 14f, COLOR_TEXT),
+                LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                )
+            )
+            fun smallButton(text: String, onClick: () -> Unit) =
+                actionButton(text).apply {
+                    setOnClickListener { onClick() }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { leftMargin = dp(4) }
+                }
+            row.addView(smallButton("↑") {
+                if (index > 0) {
+                    val updated = editorStepLines()
+                    val moved = updated.removeAt(index)
+                    updated.add(index - 1, moved)
+                    setEditorStepLines(updated)
+                }
+            })
+            row.addView(smallButton("↓") {
+                val updated = editorStepLines()
+                if (index < updated.lastIndex) {
+                    val moved = updated.removeAt(index)
+                    updated.add(index + 1, moved)
+                    setEditorStepLines(updated)
+                }
+            })
+            row.addView(smallButton("✏️") {
+                promptText(
+                    "Editar bloco", "bloco: valor", line
+                ) { value ->
+                    if (value.isNotBlank()) {
+                        val updated = editorStepLines()
+                        if (index in updated.indices) {
+                            updated[index] = value.trim()
+                            setEditorStepLines(updated)
+                        }
+                    }
+                }
+            })
+            row.addView(smallButton("🗑") {
+                val updated = editorStepLines()
+                if (index in updated.indices) {
+                    updated.removeAt(index)
+                    setEditorStepLines(updated)
+                }
+            })
+            container.addView(row)
+        }
+    }
+
+    private fun showVisualBlockCatalog() {
+        val catalog = NexaVisualBlocks.CATALOG
+        AlertDialog.Builder(this)
+            .setTitle("Adicionar bloco")
+            .setItems(catalog.map { it.title }.toTypedArray()) { _, which ->
+                val block = catalog[which]
+                if (block.hint == null) {
+                    setEditorStepLines(editorStepLines() + block.build(""))
+                } else {
+                    promptText(block.title, block.hint, block.defaultValue) {
+                        value ->
+                        if (value.isNotBlank()) {
+                            setEditorStepLines(
+                                editorStepLines() + block.build(value.trim())
+                            )
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /** Diálogo simples de um campo, usado pelos editores visuais. */
+    private fun promptText(
+        title: String,
+        hint: String,
+        initial: String,
+        onOk: (String) -> Unit
+    ) {
+        val input = textField(hint).apply {
+            setText(initial)
+            setSelection(initial.length)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(wrap)
+            .setPositiveButton("OK") { _, _ ->
+                onOk(input.text?.toString().orEmpty())
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+        input.requestFocus()
+    }
+
+    // ---- caminhos gravados: listar e editar passos -------------------------
+
+    private fun renderRecordedPaths() {
+        val container = recordedPathsContainer ?: return
+        container.removeAllViews()
+        val paths = NexaRecordedPathStore.load(this)
+        if (paths.isEmpty()) {
+            container.addView(label(
+                "Nenhum caminho gravado ainda. Diga “grava um caminho " +
+                    "chamado teste”, toque nos botões do app e diga " +
+                    "“para de gravar o caminho”.",
+                13f, COLOR_MUTED
+            ).apply { setPadding(0, dp(8), 0, 0) })
+            return
+        }
+        for (path in paths) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(COLOR_SURFACE_ALT, 14)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            }
+            box.addView(label(
+                "“${path.name}” — ${path.steps.size} passo(s)",
+                16f, COLOR_TEXT, bold = true
+            ))
+            box.addView(label(path.packageName, 12f, COLOR_MUTED))
+            path.steps.forEachIndexed { index, step ->
+                box.addView(label(
+                    "${index + 1}. ${NexaRecordedPathEditor.describe(step)}",
+                    13f, COLOR_MUTED
+                ).apply { setPadding(0, dp(2), 0, 0) })
+            }
+            val buttons = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            buttons.addView(actionButton("Executar", accent = true).apply {
+                setOnClickListener {
+                    runAutomationPlan(
+                        NexaAppMaps.recordedPlan(path),
+                        "executa o caminho ${path.name}"
+                    )
+                }
+            })
+            buttons.addView(actionButton("Editar passos").apply {
+                setOnClickListener { showRecordedPathEditor(path.name) }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(6) })
+            buttons.addView(actionButton("Excluir").apply {
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Excluir o caminho “${path.name}”?")
+                        .setPositiveButton("Excluir") { _, _ ->
+                            NexaRecordedPathStore.save(
+                                this@MainActivity,
+                                NexaRecordedPathStore.load(this@MainActivity)
+                                    .filter { it.name != path.name }
+                            )
+                            renderRecordedPaths()
+                        }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(6) })
+            box.addView(buttons)
+            container.addView(box)
+        }
+    }
+
+    /**
+     * Editor de passos de um caminho gravado: cada passo pode subir,
+     * descer, ser editado (nome do botão ou texto digitado) e
+     * apagado; dá para acrescentar espera, digitação, condição
+     * "se aparecer X, toca; senão, volta" e voltar. Salva na hora.
+     */
+    private fun showRecordedPathEditor(pathName: String) {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val scroll = ScrollView(this).apply { addView(content) }
+
+        fun currentPath(): NexaRecordedPath? =
+            NexaRecordedPathStore.load(this).firstOrNull {
+                it.name == pathName
+            }
+
+        fun saveSteps(steps: List<NexaAutoStep>) {
+            val paths = NexaRecordedPathStore.load(this).map {
+                if (it.name == pathName) it.copy(steps = steps) else it
+            }
+            NexaRecordedPathStore.save(this, paths)
+            renderRecordedPaths()
+        }
+
+        lateinit var refresh: () -> Unit
+        refresh = {
+            content.removeAllViews()
+            val path = currentPath()
+            if (path == null) {
+                content.addView(label(
+                    "Este caminho não existe mais.", 14f, COLOR_MUTED
+                ))
+            } else {
+                content.addView(label(
+                    "${path.steps.size} passo(s) em ${path.packageName}. " +
+                        "Edite, reordene com ↑ ↓ ou acrescente no fim.",
+                    13f, COLOR_MUTED
+                ))
+                path.steps.forEachIndexed { index, step ->
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = roundedBg(COLOR_SURFACE_ALT, 12)
+                        setPadding(dp(10), dp(6), dp(6), dp(6))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(6) }
+                    }
+                    row.addView(
+                        label(
+                            "${index + 1}. " +
+                                NexaRecordedPathEditor.describe(step),
+                            14f, COLOR_TEXT
+                        ),
+                        LinearLayout.LayoutParams(
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                        )
+                    )
+                    fun smallButton(text: String, onClick: () -> Unit) =
+                        actionButton(text).apply {
+                            setOnClickListener { onClick() }
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { leftMargin = dp(4) }
+                        }
+                    row.addView(smallButton("↑") {
+                        currentPath()?.let {
+                            saveSteps(
+                                NexaRecordedPathEditor.move(
+                                    it.steps, index, -1
+                                )
+                            )
+                        }
+                        refresh()
+                    })
+                    row.addView(smallButton("↓") {
+                        currentPath()?.let {
+                            saveSteps(
+                                NexaRecordedPathEditor.move(
+                                    it.steps, index, 1
+                                )
+                            )
+                        }
+                        refresh()
+                    })
+                    row.addView(smallButton("✏️") {
+                        editRecordedStep(step) { edited ->
+                            currentPath()?.let {
+                                saveSteps(
+                                    NexaRecordedPathEditor.replace(
+                                        it.steps, index, edited
+                                    )
+                                )
+                            }
+                            refresh()
+                        }
+                    })
+                    row.addView(smallButton("🗑") {
+                        currentPath()?.let {
+                            saveSteps(
+                                NexaRecordedPathEditor.delete(it.steps, index)
+                            )
+                        }
+                        refresh()
+                    })
+                    content.addView(row)
+                }
+
+                content.addView(label(
+                    "Acrescentar no fim (depois reordene com ↑ ↓):",
+                    13f, COLOR_MUTED
+                ).apply { setPadding(0, dp(14), 0, dp(4)) })
+                val addRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                fun addButton(text: String, onClick: () -> Unit) =
+                    actionButton(text).apply {
+                        setOnClickListener { onClick() }
+                        layoutParams = LinearLayout.LayoutParams(
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                        ).apply { leftMargin = dp(4) }
+                    }
+                addRow.addView(addButton("＋ Espera") {
+                    promptText("Inserir espera", "Segundos", "2") { value ->
+                        val seconds = value.replace(',', '.')
+                            .toDoubleOrNull()
+                        if (seconds != null) {
+                            currentPath()?.let {
+                                saveSteps(
+                                    NexaRecordedPathEditor.insert(
+                                        it.steps, it.steps.size,
+                                        NexaRecordedPathEditor
+                                            .waitStep(seconds)
+                                    )
+                                )
+                            }
+                            refresh()
+                        }
+                    }
+                })
+                addRow.addView(addButton("＋ Digitar") {
+                    promptText(
+                        "Inserir digitação", "Texto para digitar", ""
+                    ) { value ->
+                        if (value.isNotBlank()) {
+                            currentPath()?.let {
+                                saveSteps(
+                                    NexaRecordedPathEditor.insert(
+                                        it.steps, it.steps.size,
+                                        NexaRecordedPathEditor
+                                            .typeStep(value)
+                                    )
+                                )
+                            }
+                            refresh()
+                        }
+                    }
+                })
+                content.addView(addRow)
+                val addRow2 = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(6), 0, 0)
+                }
+                addRow2.addView(addButton("＋ Condição") {
+                    promptText(
+                        "Se aparecer…, toca; senão, volta",
+                        "Nome do botão", ""
+                    ) { value ->
+                        if (value.isNotBlank()) {
+                            currentPath()?.let {
+                                saveSteps(
+                                    NexaRecordedPathEditor.insert(
+                                        it.steps, it.steps.size,
+                                        NexaRecordedPathEditor
+                                            .conditionStep(value)
+                                    )
+                                )
+                            }
+                            refresh()
+                        }
+                    }
+                })
+                addRow2.addView(addButton("＋ Voltar") {
+                    currentPath()?.let {
+                        saveSteps(
+                            NexaRecordedPathEditor.insert(
+                                it.steps, it.steps.size,
+                                NexaRecordedPathEditor.backStep()
+                            )
+                        )
+                    }
+                    refresh()
+                })
+                content.addView(addRow2)
+            }
+        }
+        refresh()
+        AlertDialog.Builder(this)
+            .setTitle("Editar caminho “$pathName”")
+            .setView(scroll)
+            .setPositiveButton("Fechar", null)
+            .show()
+    }
+
+    /** Edita o campo principal de um passo gravado, conforme o tipo. */
+    private fun editRecordedStep(
+        step: NexaAutoStep,
+        onEdited: (NexaAutoStep) -> Unit
+    ) {
+        when (step.kind) {
+            NexaAutoStep.TYPE -> promptText(
+                "Texto digitado", "Texto", step.text.orEmpty()
+            ) { value ->
+                if (value.isNotBlank()) {
+                    onEdited(NexaRecordedPathEditor.withText(step, value))
+                }
+            }
+            NexaAutoStep.WAIT_MS -> promptText(
+                "Espera (segundos)", "Segundos",
+                ((step.text?.toLongOrNull() ?: 0L) / 1000.0)
+                    .toString().replace('.', ',')
+            ) { value ->
+                val seconds = value.replace(',', '.').toDoubleOrNull()
+                if (seconds != null) {
+                    onEdited(NexaRecordedPathEditor.waitStep(seconds))
+                }
+            }
+            NexaAutoStep.BACK -> respond(
+                "O passo Voltar não tem o que editar; apague se não quiser.",
+                record = false
+            )
+            else -> promptText(
+                "Nome do botão na tela", "Nome",
+                step.labels.firstOrNull().orEmpty()
+            ) { value ->
+                if (value.isNotBlank()) {
+                    onEdited(NexaRecordedPathEditor.withLabel(step, value))
+                }
+            }
+        }
+    }
+
     private fun exportAction(action: NexaCustomAction) {
         val json = NexaCustomActionStore.exportJson(action)
         try {
@@ -3470,6 +4021,14 @@ open class MainActivity : AppCompatActivity() {
             onDone?.invoke(listOf("“${action.name}” (sem passos)"))
             return
         }
+        val program = NexaActionProgram.parse(action.steps)
+        if (program.errors.isNotEmpty() || program.nodes.isEmpty()) {
+            val reason = program.errors.firstOrNull()
+                ?: "a ação não tem blocos executáveis"
+            respond("Não executei “${action.name}”: $reason")
+            onDone?.invoke(listOf("“${action.name}” ($reason)"))
+            return
+        }
         activeExecutions++
         val collector = mutableListOf<String>()
         responseCollectors.addLast(collector)
@@ -3480,23 +4039,34 @@ open class MainActivity : AppCompatActivity() {
         }
         val failures = mutableListOf<String>()
         val notes = mutableListOf<String>()
+        // Variáveis da ação: nascem vazias, morrem no fim. {resposta}
+        // continua sendo a última resposta HTTP, como antes.
+        val variables = mutableMapOf<String, String>()
         var lastHttpResponse: String? = null
-        var index = 0
+        var executedLeaves = 0
+        var aborted = false
+
+        fun expand(raw: String): String {
+            val withBuiltins = NexaVariables.expandNow(
+                raw, Calendar.getInstance(),
+                batteryPercentOrNull(), lastHttpResponse, currentWifiSsid()
+            )
+            return NexaVariables.expand(withBuiltins, variables)
+        }
 
         fun finish() {
             responseCollectors.remove(collector)
             activeExecutions--
-            val total = action.steps.size
-            val okCount = total - failures.size
             val summary = when {
                 failures.isEmpty() ->
-                    "Pronto: “${action.name}” executada, $total de $total passos."
-                okCount == 0 ->
+                    "Pronto: “${action.name}” executada, " +
+                        "$executedLeaves passo(s) sem falha."
+                executedLeaves == 0 ->
                     "“${action.name}” não conseguiu executar nenhum passo: " +
                         failures.joinToString("; ") + "."
                 else ->
-                    "“${action.name}” executada com ressalvas: $okCount de " +
-                        "$total passos. Falhou: " +
+                    "“${action.name}” executada com ressalvas: " +
+                        "$executedLeaves passo(s) tentados. Falhou: " +
                         failures.joinToString("; ") + "."
             }
             val full = if (notes.isEmpty()) summary
@@ -3505,42 +4075,182 @@ open class MainActivity : AppCompatActivity() {
             onDone?.invoke(failures)
         }
 
-        fun nextStep() {
-            if (index >= action.steps.size) {
-                mainHandler.postDelayed({ finish() }, 400)
-                return
-            }
-            val step = NexaVariables.expandNow(
-                action.steps[index], Calendar.getInstance(),
-                batteryPercentOrNull(), lastHttpResponse
+        fun logicEnv(): NexaLogicEnv {
+            val now = Calendar.getInstance()
+            val service = NexaAccessibilityService.instance()
+            return NexaLogicEnv(
+                batteryPercent = batteryPercentOrNull(),
+                charging = batteryChargingOrNull(),
+                hour = now.get(Calendar.HOUR_OF_DAY),
+                minute = now.get(Calendar.MINUTE),
+                wifiSsid = currentWifiSsid(),
+                variables = variables,
+                screenHas = { label ->
+                    service?.screenHasLabel(expand(label)) == true
+                }
             )
-            val stepNumber = index + 1
-            index++
-            if (::responseView.isInitialized) {
-                responseView.text =
-                    "“${action.name}” — passo $stepNumber/${action.steps.size}: $step"
-            }
-            val parsed = NexaActionBlocks.parse(step)
-            val block = parsed.block
-            if (block == null) {
-                failures.add("“$step” (${parsed.error ?: "bloco inválido"})")
-                mainHandler.postDelayed({ nextStep() }, 250)
+        }
+
+        // Interpretador do programa: folhas em sequência, se/senão
+        // escolhe o ramo, repetir roda o corpo (com teto de voltas e
+        // de passos, para nunca virar laço infinito).
+        fun executeNodes(nodes: List<NexaProgramNode>, done: () -> Unit) {
+            if (nodes.isEmpty() || aborted) {
+                done()
                 return
             }
-            executeActionBlock(block, depth, collector) { ok, message ->
-                if (block is NexaActionBlock.HttpCall && message.isNotBlank()) {
-                    lastHttpResponse = message
+            val node = nodes.first()
+            val rest = nodes.drop(1)
+            when (node) {
+                is NexaProgramNode.Leaf -> {
+                    if (executedLeaves >= 500) {
+                        aborted = true
+                        failures.add(
+                            "parei depois de 500 passos " +
+                                "(repetição demais numa ação só)"
+                        )
+                        done()
+                        return
+                    }
+                    executedLeaves++
+                    // Guardar/conta/ler tratam a própria variável:
+                    // expandir a linha antes estragaria o nome dela.
+                    val rawBlock = node.block
+                    val block = if (rawBlock is NexaActionBlock.Assign ||
+                        rawBlock is NexaActionBlock.ReadScreen
+                    ) {
+                        rawBlock
+                    } else {
+                        NexaActionBlocks.parse(expand(node.line)).block
+                            ?: rawBlock
+                    }
+                    if (::responseView.isInitialized) {
+                        responseView.text =
+                            "“${action.name}”: ${expand(node.line)}"
+                    }
+                    executeActionBlock(
+                        block, depth, collector, variables,
+                        { expand(it) }
+                    ) { ok, message ->
+                        if (block is NexaActionBlock.HttpCall &&
+                            message.isNotBlank()
+                        ) {
+                            lastHttpResponse = message
+                        }
+                        if (!ok) {
+                            failures.add(
+                                "“${node.line}”" +
+                                    if (message.isNotBlank()) {
+                                        " ($message)"
+                                    } else {
+                                        ""
+                                    }
+                            )
+                        } else if (message.isNotBlank()) {
+                            notes.add(message)
+                        }
+                        executeNodes(rest, done)
+                    }
                 }
-                if (!ok) {
-                    failures.add("“$step”" + if (message.isNotBlank()) " ($message)" else "")
-                } else if (message.isNotBlank()) {
-                    notes.add(message)
+                is NexaProgramNode.If -> {
+                    val needsScreen =
+                        node.condition is NexaLogic.Condition.ScreenHas
+                    if (needsScreen &&
+                        NexaAccessibilityService.instance() == null
+                    ) {
+                        failures.add(
+                            "“se: ${node.conditionText}” (precisa da " +
+                                "acessibilidade ligada para olhar a tela)"
+                        )
+                        executeNodes(rest, done)
+                        return
+                    }
+                    val branch = if (node.condition.evaluate(logicEnv())) {
+                        node.thenNodes
+                    } else {
+                        node.elseNodes
+                    }
+                    executeNodes(branch) { executeNodes(rest, done) }
                 }
-                nextStep()
+                is NexaProgramNode.Repeat -> {
+                    val until = node.untilLabel
+                    if (until == null) {
+                        var remaining = node.times ?: 1
+                        fun loop() {
+                            if (remaining <= 0 || aborted) {
+                                executeNodes(rest, done)
+                            } else {
+                                remaining--
+                                executeNodes(node.body) { loop() }
+                            }
+                        }
+                        loop()
+                    } else {
+                        val service = NexaAccessibilityService.instance()
+                        if (service == null) {
+                            failures.add(
+                                "“repetir até aparecer: $until” (precisa " +
+                                    "da acessibilidade ligada)"
+                            )
+                            executeNodes(rest, done)
+                            return
+                        }
+                        var rounds = 0
+                        fun loop() {
+                            when {
+                                aborted -> executeNodes(rest, done)
+                                service.screenHasLabel(expand(until)) ->
+                                    executeNodes(rest, done)
+                                rounds >= 30 -> {
+                                    failures.add(
+                                        "“repetir até aparecer: $until” " +
+                                            "(não apareceu depois de " +
+                                            "30 voltas)"
+                                    )
+                                    executeNodes(rest, done)
+                                }
+                                else -> {
+                                    rounds++
+                                    executeNodes(node.body) {
+                                        mainHandler.postDelayed(
+                                            { loop() }, 400
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        loop()
+                    }
+                }
             }
         }
 
-        mainHandler.postDelayed({ nextStep() }, 200)
+        mainHandler.postDelayed({
+            executeNodes(program.nodes) {
+                mainHandler.postDelayed({ finish() }, 400)
+            }
+        }, 200)
+    }
+
+    /** SSID do wifi atual, ou null (sem wifi/sem permissão de ler). */
+    private fun currentWifiSsid(): String? = try {
+        val wifi = applicationContext
+            .getSystemService(Context.WIFI_SERVICE)
+            as? android.net.wifi.WifiManager
+        @Suppress("DEPRECATION")
+        wifi?.connectionInfo?.ssid?.trim()?.trim('"')
+            ?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun batteryChargingOrNull(): Boolean? {
+        val intent = registerReceiver(
+            null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        ) ?: return null
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        return status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
     }
 
     /** Executa um bloco e chama [done] com (sucesso, recado para o resumo). */
@@ -3548,6 +4258,8 @@ open class MainActivity : AppCompatActivity() {
         block: NexaActionBlock,
         depth: Int,
         collector: MutableList<String>,
+        variables: MutableMap<String, String>,
+        expand: (String) -> String,
         done: (Boolean, String) -> Unit
     ) {
         when (block) {
@@ -3646,6 +4358,141 @@ open class MainActivity : AppCompatActivity() {
             }
             is NexaActionBlock.Command -> {
                 executePhraseAsStep(block.phrase, depth, collector, done)
+            }
+            // ---- blocos de tela genéricos (qualquer app, sem IA) ----
+            is NexaActionBlock.Tap -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    done(false, "precisa da acessibilidade ligada (aba Acessibilidade)")
+                } else {
+                    service.screenTap(block.label, scroll = true) { ok ->
+                        done(
+                            ok,
+                            if (ok) "" else "não achei “${block.label}” " +
+                                "na tela para tocar"
+                        )
+                    }
+                }
+            }
+            is NexaActionBlock.TypeText -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    done(false, "precisa da acessibilidade ligada (aba Acessibilidade)")
+                } else {
+                    service.screenType(block.text, block.field) { ok ->
+                        done(
+                            ok,
+                            if (ok) "" else if (block.field != null) {
+                                "não achei o campo “${block.field}” para digitar"
+                            } else {
+                                "não achei campo para digitar na tela"
+                            }
+                        )
+                    }
+                }
+            }
+            is NexaActionBlock.ScrollUntil -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    done(false, "precisa da acessibilidade ligada (aba Acessibilidade)")
+                } else {
+                    service.screenScrollUntil(block.label) { ok ->
+                        done(
+                            ok,
+                            if (ok) "" else "rolei e não achei " +
+                                "“${block.label}” na tela"
+                        )
+                    }
+                }
+            }
+            is NexaActionBlock.Scroll -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    done(false, "precisa da acessibilidade ligada (aba Acessibilidade)")
+                } else {
+                    val ok = service.screenScrollOnce(block.forward)
+                    mainHandler.postDelayed(
+                        {
+                            done(
+                                ok,
+                                if (ok) "" else "não consegui rolar a tela"
+                            )
+                        },
+                        500
+                    )
+                }
+            }
+            is NexaActionBlock.WaitAppear -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    done(false, "precisa da acessibilidade ligada (aba Acessibilidade)")
+                } else {
+                    service.screenWaitAppear(
+                        block.label, block.timeoutSeconds * 1_000L
+                    ) { ok ->
+                        done(
+                            ok,
+                            if (ok) "" else "“${block.label}” não " +
+                                "apareceu em ${block.timeoutSeconds}s"
+                        )
+                    }
+                }
+            }
+            is NexaActionBlock.ReadScreen -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    done(false, "precisa da acessibilidade ligada (aba Acessibilidade)")
+                } else {
+                    val label = block.label?.let { expand(it) }
+                    val value = service.screenReadValue(label)
+                    if (value.isNullOrBlank()) {
+                        done(
+                            false,
+                            if (label == null) {
+                                "não consegui ler texto da tela"
+                            } else {
+                                "não achei “$label” na tela para ler"
+                            }
+                        )
+                    } else {
+                        variables[block.variable] = value
+                        done(
+                            true,
+                            "{${block.variable}} = " +
+                                value.take(80) +
+                                if (value.length > 80) "…" else ""
+                        )
+                    }
+                }
+            }
+            is NexaActionBlock.Assign -> {
+                if (block.calc) {
+                    // Conta enxerga variáveis da ação + as de sempre
+                    // ({bateria}, {hora}... quando tiverem número).
+                    val merged = NexaVariables.values(
+                        Calendar.getInstance(), batteryPercentOrNull(),
+                        null, currentWifiSsid(), batteryChargingOrNull()
+                    ) + variables
+                    val result = NexaLogic.calculate(
+                        block.expression, merged
+                    )
+                    if (result == null) {
+                        done(
+                            false,
+                            "não consegui fazer a conta " +
+                                "“${block.expression}” (variável sem " +
+                                "número ou divisão por zero)"
+                        )
+                    } else {
+                        val formatted = NexaLogic.formatNumber(result)
+                        variables[block.variable] = formatted
+                        done(true, "{${block.variable}} = $formatted")
+                    }
+                } else {
+                    val value = expand(block.expression)
+                    variables[block.variable] = value
+                    done(true, "")
+                }
             }
         }
     }
@@ -6772,6 +7619,7 @@ open class MainActivity : AppCompatActivity() {
                                     CommandParser.normalize(path.name)
                             } + path
                         NexaRecordedPathStore.save(this, paths)
+                        renderRecordedPaths()
                         respond(
                             "Caminho “${path.name}” guardado com " +
                                 "${path.steps.size} toques. Diga “executa " +
@@ -6807,6 +7655,7 @@ open class MainActivity : AppCompatActivity() {
                     respond("Não achei o caminho “$name” para apagar.")
                 } else {
                     NexaRecordedPathStore.save(this, kept)
+                    renderRecordedPaths()
                     respond("Caminho “$name” apagado.")
                 }
                 return

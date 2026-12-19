@@ -57,6 +57,14 @@ data class NexaAutoStep(
         const val BACK = "back"
         const val WAIT_TEXT = "wait_text"
         const val FIRST_YOUTUBE_RESULT = "first_youtube_result"
+        /** Esperar parado: [NexaAutoStep.text] = milissegundos. */
+        const val WAIT_MS = "wait_ms"
+        /**
+         * Condição simples de caminho editado: se o elemento de
+         * [NexaAutoStep.labels] aparecer (espera até o timeout), toca
+         * nele; senão, volta. Nunca falha por não aparecer.
+         */
+        const val COND_CLICK_ELSE_BACK = "cond_click_else_back"
     }
 }
 
@@ -541,12 +549,17 @@ object NexaRecordedPathCodec {
     fun encode(paths: List<NexaRecordedPath>): String =
         paths.joinToString("\n") { path ->
             val steps = path.steps.joinToString(";") { step ->
+                // Campos extras (timeout/opcional/rolar) no fim: o
+                // formato antigo de 5 campos continua legível.
                 listOf(
                     esc(step.kind),
                     step.labels.joinToString(",") { esc(it) },
                     step.ids.joinToString(",") { esc(it) },
                     esc(step.text.orEmpty()),
-                    esc(step.description)
+                    esc(step.description),
+                    step.timeoutMs.toString(),
+                    if (step.optional) "1" else "0",
+                    if (step.scroll) "1" else "0"
                 ).joinToString("|")
             }
             listOf(
@@ -572,7 +585,11 @@ object NexaRecordedPathCodec {
                             .map { unesc(it) },
                         text = unesc(f[3]).ifEmpty { null },
                         description = unesc(f[4]),
-                        scroll = true
+                        timeoutMs = f.getOrNull(5)?.toLongOrNull()
+                            ?.takeIf { it > 0 } ?: 6_000L,
+                        optional = f.getOrNull(6) == "1",
+                        // Formato antigo não tinha o campo: rolava.
+                        scroll = f.getOrNull(7)?.let { it == "1" } ?: true
                     )
                 }
             NexaRecordedPath(
@@ -607,6 +624,141 @@ object NexaRecordedPathStore {
         val wanted = CommandParser.normalize(name)
         return load(context).firstOrNull {
             CommandParser.normalize(it.name) == wanted
+        }
+    }
+}
+
+/**
+ * Edição de caminho gravado (puro, testável): o Fernando lista os
+ * passos, troca o nome/texto de um passo, insere espera/digitação/
+ * condição, apaga e reordena — sem gravar de novo e sem IA. Quem
+ * mostra a tela é o MainActivity; aqui só transformações de lista.
+ */
+object NexaRecordedPathEditor {
+
+    const val MAX_STEPS = 60
+
+    /** Descrição curta e humana de um passo, para a lista de edição. */
+    fun describe(step: NexaAutoStep): String = when (step.kind) {
+        NexaAutoStep.CLICK ->
+            "👆 Tocar em “${step.labels.firstOrNull()
+                ?: step.ids.firstOrNull() ?: "?"}”"
+        NexaAutoStep.TYPE ->
+            "⌨️ Digitar “${step.text.orEmpty()}”" +
+                (step.labels.firstOrNull()?.let { " no campo “$it”" } ?: "")
+        NexaAutoStep.WAIT_MS -> {
+            val seconds = (step.text?.toLongOrNull() ?: 0L) / 1000.0
+            "⏱️ Esperar ${trimSeconds(seconds)}s"
+        }
+        NexaAutoStep.WAIT_TEXT ->
+            "⏳ Esperar aparecer “${step.labels.firstOrNull().orEmpty()}”"
+        NexaAutoStep.COND_CLICK_ELSE_BACK ->
+            "🔀 Se aparecer “${step.labels.firstOrNull().orEmpty()}”, " +
+                "toca; senão, volta"
+        NexaAutoStep.BACK -> "↩️ Voltar"
+        NexaAutoStep.OPEN_PACKAGE -> "📱 Abrir o aplicativo"
+        else -> step.description
+    }
+
+    private fun trimSeconds(seconds: Double): String =
+        if (seconds == Math.floor(seconds)) seconds.toLong().toString()
+        else seconds.toString().replace('.', ',')
+
+    /** Troca o nome procurado de um passo de toque/espera/condição. */
+    fun withLabel(step: NexaAutoStep, label: String): NexaAutoStep {
+        val clean = label.trim()
+        if (clean.isBlank()) return step
+        return step.copy(
+            labels = listOf(CommandParser.normalize(clean)),
+            description = when (step.kind) {
+                NexaAutoStep.COND_CLICK_ELSE_BACK ->
+                    "se aparecer “$clean”, tocar; senão, voltar"
+                NexaAutoStep.WAIT_TEXT -> "esperar aparecer “$clean”"
+                else -> "tocar em “$clean”"
+            }
+        )
+    }
+
+    /** Troca o texto digitado de um passo de digitação. */
+    fun withText(step: NexaAutoStep, text: String): NexaAutoStep =
+        step.copy(
+            text = text,
+            description = "digitar “$text”"
+        )
+
+    fun waitStep(seconds: Double): NexaAutoStep = NexaAutoStep(
+        kind = NexaAutoStep.WAIT_MS,
+        text = (seconds.coerceIn(0.0, 120.0) * 1000).toLong().toString(),
+        description = "esperar ${trimSeconds(seconds)}s",
+        timeoutMs = 1_000L,
+        scroll = false
+    )
+
+    fun typeStep(text: String, fieldLabel: String? = null): NexaAutoStep =
+        NexaAutoStep(
+            kind = NexaAutoStep.TYPE,
+            labels = fieldLabel?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { listOf(CommandParser.normalize(it)) } ?: emptyList(),
+            text = text,
+            description = "digitar “$text”",
+            scroll = false
+        )
+
+    /** "Se aparecer X, toca; senão, volta" (espera até [waitSeconds]). */
+    fun conditionStep(label: String, waitSeconds: Int = 4): NexaAutoStep =
+        NexaAutoStep(
+            kind = NexaAutoStep.COND_CLICK_ELSE_BACK,
+            labels = listOf(CommandParser.normalize(label.trim())),
+            description = "se aparecer “${label.trim()}”, tocar; senão, voltar",
+            timeoutMs = waitSeconds.coerceIn(1, 30) * 1_000L,
+            // Condição espera aparecer (pop-up/botão), sem rolar a
+            // tela para longe do ponto onde o caminho estava.
+            scroll = false
+        )
+
+    fun backStep(): NexaAutoStep = NexaAutoStep(
+        kind = NexaAutoStep.BACK,
+        description = "voltar",
+        timeoutMs = 3_000L,
+        scroll = false
+    )
+
+    /** Insere [step] na posição [index] (0..size), respeitando o teto. */
+    fun insert(
+        steps: List<NexaAutoStep>,
+        index: Int,
+        step: NexaAutoStep
+    ): List<NexaAutoStep> {
+        if (steps.size >= MAX_STEPS) return steps
+        val at = index.coerceIn(0, steps.size)
+        return steps.toMutableList().apply { add(at, step) }
+    }
+
+    fun replace(
+        steps: List<NexaAutoStep>,
+        index: Int,
+        step: NexaAutoStep
+    ): List<NexaAutoStep> {
+        if (index !in steps.indices) return steps
+        return steps.toMutableList().apply { this[index] = step }
+    }
+
+    fun delete(steps: List<NexaAutoStep>, index: Int): List<NexaAutoStep> {
+        if (index !in steps.indices) return steps
+        return steps.toMutableList().apply { removeAt(index) }
+    }
+
+    /** Move o passo [index] uma posição ([delta] -1 sobe, +1 desce). */
+    fun move(
+        steps: List<NexaAutoStep>,
+        index: Int,
+        delta: Int
+    ): List<NexaAutoStep> {
+        val target = index + delta
+        if (index !in steps.indices || target !in steps.indices) return steps
+        return steps.toMutableList().apply {
+            val step = removeAt(index)
+            add(target, step)
         }
     }
 }

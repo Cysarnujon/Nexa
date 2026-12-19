@@ -225,6 +225,14 @@ como JSON de copiar e colar. Dois exemplos prontos e editáveis:
 | Comando | `comando: liga a TV` | Qualquer frase que o Nexa já entende |
 | Rotina | `rotina: modo cinema` | Espera a rotina terminar |
 | Voltar/início/recentes/notificações | `voltar` | 🔐 acessibilidade ligada |
+| Tocar em botão (qualquer app) | `tocar: Salvar` | 🔐 pelo nome; rola procurando |
+| Digitar | `digitar: texto` / `digitar em busca: texto` | 🔐 campo focado/primeiro ou pelo nome; substitui o conteúdo |
+| Rolar até achar / rolar | `rolar até achar: Nome` / `rolar: baixo` | 🔐 sem tocar / uma rolagem |
+| Esperar aparecer | `esperar aparecer: Nome \| 15` | 🔐 espera até 15s (padrão 10, máx. 60) |
+| Ler da tela p/ variável | `ler tela: variavel` / `ler valor: Total -> total` | 🔐 depois use `{total}` nos blocos |
+| Guardar variável / conta | `guardar: nome = valor` / `conta: total = {preco} * 2` | `+ - * / %`, parênteses; número extraído do texto lido |
+| Se/então/senão | `se: tela tem X` … `senão` … `fim se` | Condição: tela, bateria, hora, wifi, variável |
+| Repetir | `repetir: 3` … `fim repetir` / `repetir até aparecer: Nome` | Teto de voltas/passos, sem laço infinito |
 
 Execução em sequência com progresso; passo que falhar é reportado no
 resumo e não cancela os seguintes. Aninhamento ação↔rotina↔comando tem
@@ -356,3 +364,20 @@ Limites honestos: botão sem nome acessível/fora da vista não é
 achado e ele avisa; número do item segue a ordem visual dos
 tocáveis; feed infinito só para com "para de rolar"; app que
 bloqueia acessibilidade não é controlado.
+
+## 22. Criar sem depender (blocos de tela, lógica, editor visual)
+
+Nas ⚡ Ações, o **editor visual de blocos** monta a ação tocando:
+**＋ Bloco** → escolher → preencher o campo; ↑ ↓ reordena, ✏️ edita,
+🗑 apaga. Ele escreve as mesmas linhas do editor de texto, que
+continua como alternativa. Condições do `se:`: `tela tem X`,
+`tela não tem X`, `bateria acima de 50`, `bateria carregando`,
+`hora entre 8 e 18`, `hora depois das 18`, `wifi Casa`, `sem wifi`,
+`{total} > 50`, `nome contém texto`, `nome vazio`. Variável só vive
+durante a ação. Exemplo completo no README ("Criar sem depender").
+
+Caminho gravado editável: aba **Acessibilidade → Caminhos gravados →
+Editar passos** — listar passos, trocar nome do botão/texto
+digitado, inserir espera/digitação/voltar e a condição "se aparecer
+X, toca; senão, volta", apagar e reordenar, sem gravar de novo.
+🔐 Tudo isso usa a acessibilidade ligada e nenhum ponto usa IA.

@@ -1515,4 +1515,256 @@ class CommandParserTest {
             )
         }
     }
+
+    @Test
+    fun blocosDeTelaGenericosNasAcoes() {
+        fun block(line: String) = NexaActionBlocks.parse(line).block
+        assertEquals(
+            NexaActionBlock.Tap("Salvar"), block("tocar: Salvar")
+        )
+        assertEquals(
+            NexaActionBlock.TypeText("leite", null), block("digitar: leite")
+        )
+        assertEquals(
+            NexaActionBlock.TypeText("leite", "busca"),
+            block("digitar em busca: leite")
+        )
+        assertEquals(
+            NexaActionBlock.ScrollUntil("Configurações"),
+            block("rolar até achar: Configurações")
+        )
+        assertEquals(
+            NexaActionBlock.Scroll(true), block("rolar: baixo")
+        )
+        assertEquals(
+            NexaActionBlock.WaitAppear("Pronto", 15),
+            block("esperar aparecer: Pronto | 15")
+        )
+        assertEquals(
+            NexaActionBlock.ReadScreen(null, "texto"),
+            block("ler tela: texto")
+        )
+        assertEquals(
+            NexaActionBlock.ReadScreen("Total", "total"),
+            block("ler valor: Total -> total")
+        )
+        assertEquals(
+            NexaActionBlock.Assign("nome", "Fernando", false),
+            block("guardar: nome = Fernando")
+        )
+        assertEquals(
+            NexaActionBlock.Assign("total", "{preco} * 2", true),
+            block("conta: total = {preco} * 2")
+        )
+        // Erros simples, sem aceitar bloco quebrado.
+        assertTrue(NexaActionBlocks.parse("tocar:").error != null)
+        assertTrue(NexaActionBlocks.parse("ler valor: Total").error != null)
+        assertTrue(NexaActionBlocks.parse("conta: total = {preco} *").error != null)
+        assertTrue(
+            NexaActionBlocks.parse("esperar aparecer: X | 999").error != null
+        )
+    }
+
+    @Test
+    fun logicaContaECondicoes() {
+        // Conta com variável lida da tela (texto com R$ e vírgula).
+        assertTrue(
+            NexaLogic.calculate(
+                "{preco} * 2", mapOf("preco" to "Total: R$ 50,00")
+            ) == 100.0
+        )
+        assertTrue(NexaLogic.extractNumber("R$ 1.234,56") == 1234.56)
+        assertTrue(
+            NexaLogic.calculate("(1 + 2) * 2 + 1", emptyMap()) == 7.0
+        )
+        assertEquals(null, NexaLogic.calculate("{x} / 0", mapOf("x" to "1")))
+        assertEquals(null, NexaLogic.calculate("{faltando} + 1", emptyMap()))
+        assertEquals("50", NexaLogic.formatNumber(50.0))
+        assertEquals("12,5", NexaLogic.formatNumber(12.5))
+
+        fun cond(raw: String, env: NexaLogicEnv): Boolean {
+            val parsed = NexaLogic.parseCondition(raw)
+            assertTrue("condição inválida: $raw (${parsed.error})",
+                parsed.condition != null)
+            return parsed.condition!!.evaluate(env)
+        }
+        val env = NexaLogicEnv(
+            batteryPercent = 80, charging = true, hour = 10, minute = 30,
+            wifiSsid = "Casa", variables = mapOf("total" to "R$ 75"),
+            screenHas = { it == "Salvar" }
+        )
+        assertTrue(cond("tela tem Salvar", env))
+        assertTrue(!cond("tela tem Cancelar", env))
+        assertTrue(cond("tela não tem Cancelar", env))
+        assertTrue(cond("bateria acima de 50", env))
+        assertTrue(!cond("bateria abaixo de 50", env))
+        assertTrue(cond("bateria carregando", env))
+        assertTrue(cond("bateria > 50", env))
+        assertTrue(cond("hora >= 10", env))
+        assertTrue(cond("hora entre 8 e 18", env))
+        assertTrue(!cond("hora depois das 18", env))
+        assertTrue(cond("hora antes das 12", env))
+        assertTrue(cond("wifi Casa", env))
+        assertTrue(!cond("sem wifi", env))
+        assertTrue(cond("{total} > 50", env))
+        assertTrue(cond("total contém 75", env))
+        assertTrue(cond("faltando vazio", env))
+        assertTrue(NexaLogic.parseCondition("blá blá").condition == null)
+    }
+
+    @Test
+    fun programaSeRepetirEValidacao() {
+        val program = NexaActionProgram.parse(
+            listOf(
+                "abrir app: Keep",
+                "se: tela tem Salvar",
+                "tocar: Salvar",
+                "senão",
+                "voltar",
+                "fim se",
+                "repetir: 3",
+                "rolar: baixo",
+                "fim repetir",
+                "repetir até aparecer: Fim",
+                "rolar: baixo",
+                "esperar: 1",
+                "fim repetir"
+            )
+        )
+        assertTrue(program.errors.toString(), program.errors.isEmpty())
+        assertEquals(4, program.nodes.size)
+        val ifNode = program.nodes[1] as NexaProgramNode.If
+        assertEquals(1, ifNode.thenNodes.size)
+        assertEquals(1, ifNode.elseNodes.size)
+        val repeat = program.nodes[2] as NexaProgramNode.Repeat
+        assertEquals(3, repeat.times)
+        val until = program.nodes[3] as NexaProgramNode.Repeat
+        assertEquals("Fim", until.untilLabel)
+        assertEquals(2, until.body.size)
+
+        // Estrutura quebrada é recusada com motivo, sem executar.
+        assertTrue(
+            NexaActionBlocks.validate(
+                listOf("se: tela tem X", "tocar: X")
+            ).isNotEmpty()
+        )
+        assertTrue(
+            NexaActionBlocks.validate(listOf("senão")).isNotEmpty()
+        )
+        assertTrue(
+            NexaActionBlocks.validate(
+                listOf("repetir: 999", "vibrar", "fim repetir")
+            ).isNotEmpty()
+        )
+        assertTrue(
+            NexaActionBlocks.validate(
+                listOf("se: condição maluca", "vibrar", "fim se")
+            ).isNotEmpty()
+        )
+        // Exemplo montado completo (o do relatório) valida.
+        assertTrue(
+            NexaActionBlocks.validate(
+                listOf(
+                    "abrir app: Google Keep",
+                    "esperar aparecer: Pesquisar | 10",
+                    "tocar: Pesquisar",
+                    "digitar em busca: compras",
+                    "esperar: 2",
+                    "ler valor: Total -> total",
+                    "se: {total} > 50",
+                    "falar: Passou de 50: {total}",
+                    "senão",
+                    "falar: Está em {total}",
+                    "fim se"
+                )
+            ).isEmpty()
+        )
+        // Catálogo visual monta linhas válidas.
+        for (visual in NexaVisualBlocks.CATALOG) {
+            val value = when {
+                visual.hint == null -> ""
+                visual.title.contains("site") ||
+                    visual.title.contains("endereço (GET)") ->
+                    "https://exemplo.com"
+                visual.title.contains("POST") ->
+                    "https://exemplo.com | {}"
+                visual.title.contains("Digitar em campo") -> "busca: leite"
+                visual.title.contains("Se…") -> "tela tem Salvar"
+                visual.defaultValue.isNotBlank() -> visual.defaultValue
+                else -> "Salvar"
+            }
+            val lines = visual.build(value)
+            val wrapped = if (lines.any {
+                    CommandParser.normalize(it) in
+                        listOf("fim se", "fim repetir")
+                }
+            ) {
+                // Estrutura precisa de corpo para validar.
+                lines.dropLast(1) + "vibrar" + lines.last()
+            } else if (lines == listOf("senão")) {
+                listOf("se: tela tem X", "vibrar", "senão", "vibrar", "fim se")
+            } else {
+                lines
+            }
+            assertTrue(
+                "bloco visual inválido: ${visual.title} -> $wrapped " +
+                    NexaActionBlocks.validate(wrapped),
+                NexaActionBlocks.validate(wrapped).isEmpty()
+            )
+        }
+    }
+
+    @Test
+    fun editarCaminhoGravado() {
+        val click = NexaAutoStep(
+            kind = NexaAutoStep.CLICK, labels = listOf("salvar"),
+            description = "tocar em salvar", scroll = true
+        )
+        var steps = listOf(click)
+        steps = NexaRecordedPathEditor.insert(
+            steps, 0, NexaRecordedPathEditor.waitStep(2.0)
+        )
+        steps = NexaRecordedPathEditor.insert(
+            steps, steps.size, NexaRecordedPathEditor.typeStep("leite")
+        )
+        steps = NexaRecordedPathEditor.insert(
+            steps, steps.size,
+            NexaRecordedPathEditor.conditionStep("Permitir")
+        )
+        assertEquals(4, steps.size)
+        assertEquals(NexaAutoStep.WAIT_MS, steps[0].kind)
+        assertEquals(NexaAutoStep.TYPE, steps[2].kind)
+        assertEquals(NexaAutoStep.COND_CLICK_ELSE_BACK, steps[3].kind)
+        // Trocar nome/texto, reordenar e apagar.
+        steps = NexaRecordedPathEditor.replace(
+            steps, 1, NexaRecordedPathEditor.withLabel(steps[1], "Concluir")
+        )
+        assertEquals(listOf("concluir"), steps[1].labels)
+        steps = NexaRecordedPathEditor.replace(
+            steps, 2, NexaRecordedPathEditor.withText(steps[2], "ovos")
+        )
+        assertEquals("ovos", steps[2].text)
+        steps = NexaRecordedPathEditor.move(steps, 3, -1)
+        assertEquals(NexaAutoStep.COND_CLICK_ELSE_BACK, steps[2].kind)
+        steps = NexaRecordedPathEditor.delete(steps, 0)
+        assertEquals(3, steps.size)
+        assertTrue(
+            NexaRecordedPathEditor.describe(steps[1])
+                .contains("Se aparecer")
+        )
+        // Codec guarda os passos novos (com timeout/opcional/rolar).
+        val path = NexaRecordedPath("teste", "com.exemplo", steps, 1L)
+        val decoded = NexaRecordedPathCodec.decode(
+            NexaRecordedPathCodec.encode(listOf(path))
+        ).single()
+        assertEquals(steps.map { it.kind }, decoded.steps.map { it.kind })
+        assertEquals(steps[0].labels, decoded.steps[0].labels)
+        assertEquals(steps[2].text, decoded.steps[2].text)
+        // Formato antigo (5 campos) continua legível.
+        val old = "teste\tcom.exemplo\t1\tclick|salvar||" +
+            "|tocar em salvar"
+        val oldDecoded = NexaRecordedPathCodec.decode(old).single()
+        assertEquals("click", oldDecoded.steps.single().kind)
+        assertTrue(oldDecoded.steps.single().scroll)
+    }
 }

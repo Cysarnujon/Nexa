@@ -406,7 +406,12 @@ gravar o caminho" (ou toque em Parar gravação na notificação). O
 Nexa guarda só os rótulos dos botões tocados — não guarda texto
 digitado nem conteúdo da tela — e depois executa sozinho com
 "executa o caminho teste". "Lista os caminhos gravados" mostra os
-que existem; "apaga o caminho teste" remove.
+que existem; "apaga o caminho teste" remove. E dá para **editar o
+caminho sem gravar de novo**: aba **Acessibilidade → Caminhos
+gravados → Editar passos** lista cada passo e permite trocar o nome
+do botão ou o texto digitado (✏️), apagar (🗑), reordenar (↑ ↓) e
+acrescentar **espera**, **digitação**, **voltar** e a condição
+**"se aparecer X, toca; senão, volta"**.
 
 Durante uma automação, o progresso aparece na tela e numa
 notificação com botão **Cancelar**; por voz, "cancela a automação"
@@ -482,6 +487,62 @@ achado (ele avisa, não finge); item por número segue a ordem visual
 dos tocáveis, que pode não bater com a sua contagem em telas muito
 cheias; auto rolagem em tela de conteúdo infinito (feed) só para
 quando você mandar; e alguns aplicativos bloqueiam a acessibilidade.
+
+## Criar sem depender: blocos de tela, lógica e editor visual
+
+Nas **⚡ Ações** (menu lateral ☰), além dos blocos de sempre, agora
+dá para montar automação nova sozinho — sem IA, sem cota e sem
+pedir código. Os blocos de tela funcionam em **qualquer aplicativo**
+com a acessibilidade ligada, procurando o elemento pelo nome:
+
+- `tocar: Salvar` — toca no botão com esse nome (rola procurando).
+- `digitar: texto` / `digitar em busca: texto` — digita no campo
+  focado/primeiro campo, ou no campo com esse nome (substitui o
+  conteúdo).
+- `rolar até achar: Nome`, `rolar: baixo` / `rolar: cima`.
+- `esperar aparecer: Nome | 15` — espera até 15s o nome aparecer.
+- `ler tela: variavel` / `ler valor: Total -> total` — lê da tela
+  para uma variável da ação; depois use `{total}` nos outros blocos.
+- `guardar: nome = valor` e `conta: total = {preco} * 2`
+  (`+ - * / %` e parênteses; o número é extraído do texto lido,
+  ex.: "R$ 1.234,56").
+- `se: <condição>` … `senão` … `fim se` — condição pode ser
+  `tela tem X`, `tela não tem X`, `bateria acima de 50`,
+  `bateria carregando`, `hora entre 8 e 18`, `hora depois das 18`,
+  `wifi Casa`, `sem wifi`, `{total} > 50`, `nome contém texto`,
+  `nome vazio`.
+- `repetir: 3` … `fim repetir` e `repetir até aparecer: Nome` …
+  `fim repetir` (com teto de voltas e de passos, nunca laço
+  infinito). Se/repetir aninham livremente.
+
+Exemplo montado (ler um total e avisar):
+
+```
+abrir app: Google Keep
+esperar aparecer: Pesquisar | 10
+tocar: Pesquisar
+digitar em busca: compras
+esperar: 2
+ler valor: Total -> total
+se: {total} > 50
+falar: Passou de 50: {total}
+senão
+falar: Está em {total}
+fim se
+```
+
+O **editor visual de blocos** (mesma tela das ⚡ Ações) monta isso
+tocando: **＋ Bloco** → escolher → preencher o campo; cada bloco
+pode subir/descer (↑ ↓), ser editado (✏️) e apagado (🗑). Ele
+escreve as mesmas linhas do editor de texto, que continua como
+alternativa — os dois montam a mesma ação.
+
+Limites honestos: elemento sem nome acessível não é achado (a ação
+fala o que faltou e continua os outros passos); `ler valor` lê o
+texto do elemento com aquele nome, então o número precisa estar
+nele (ex.: "Total: R$ 50"); variável só vive durante a ação; e
+condição de tela/repetir-até-aparecer precisam da acessibilidade
+ligada.
 
 ## Fases futuras
 

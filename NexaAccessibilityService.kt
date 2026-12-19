@@ -1135,6 +1135,229 @@ class NexaAccessibilityService : AccessibilityService() {
         mainHandler.postDelayed({ screenControl(command, onResult) }, delayMs)
     }
 
+    // ---------------- blocos de tela genéricos das ações (sem IA) --------
+    // Usados pelos blocos tocar/digitar/rolar até achar/esperar
+    // aparecer/ler das ⚡ Ações, em qualquer aplicativo. Procuram o
+    // elemento pelo nome na janela do app de baixo (nunca na faixa do
+    // Nexa), com espera e rolagem opcionais; falha é honesta.
+
+    private fun pollScreen(
+        timeoutMs: Long,
+        scroll: Boolean,
+        tryOnce: () -> Boolean,
+        onResult: (Boolean) -> Unit
+    ) {
+        val startedAt = System.currentTimeMillis()
+        var scrolls = 0
+        var lastScrollAt = 0L
+        fun attempt() {
+            val ok = try {
+                tryOnce()
+            } catch (_: Exception) {
+                false
+            }
+            val elapsed = System.currentTimeMillis() - startedAt
+            when {
+                ok -> onResult(true)
+                elapsed >= timeoutMs -> onResult(false)
+                scroll && scrolls < 8 &&
+                    System.currentTimeMillis() - lastScrollAt >= 900L -> {
+                    scrolls++
+                    lastScrollAt = System.currentTimeMillis()
+                    scrollScreenForward()
+                    mainHandler.postDelayed({ attempt() }, 550L)
+                }
+                else -> mainHandler.postDelayed({ attempt() }, 350L)
+            }
+        }
+        attempt()
+    }
+
+    private fun labelStep(label: String, scroll: Boolean = false) =
+        NexaAutoStep(
+            kind = NexaAutoStep.CLICK,
+            labels = listOf(CommandParser.normalize(label)),
+            description = "tocar em “$label”",
+            scroll = scroll
+        )
+
+    /** Toca no elemento com este nome; rola procurando se [scroll]. */
+    fun screenTap(
+        label: String,
+        scroll: Boolean,
+        timeoutMs: Long = 6_000L,
+        onResult: (Boolean) -> Unit
+    ) {
+        pollScreen(timeoutMs, scroll, {
+            val root = targetRoot() ?: return@pollScreen false
+            val target = findClickable(root, labelStep(label, scroll))
+            target != null &&
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }, onResult)
+    }
+
+    /** Rola até o elemento aparecer (sem tocar). */
+    fun screenScrollUntil(
+        label: String,
+        timeoutMs: Long = 12_000L,
+        onResult: (Boolean) -> Unit
+    ) {
+        pollScreen(timeoutMs, scroll = true, {
+            val root = targetRoot() ?: return@pollScreen false
+            findAnyNode(root, labelStep(label, scroll = true)) != null
+        }, onResult)
+    }
+
+    /** Espera o elemento aparecer, sem rolar. */
+    fun screenWaitAppear(
+        label: String,
+        timeoutMs: Long,
+        onResult: (Boolean) -> Unit
+    ) {
+        pollScreen(timeoutMs, scroll = false, {
+            val root = targetRoot() ?: return@pollScreen false
+            findAnyNode(root, labelStep(label)) != null
+        }, onResult)
+    }
+
+    /** true se algum elemento visível tem este nome agora. */
+    fun screenHasLabel(label: String): Boolean = try {
+        val root = targetRoot() ?: return false
+        findAnyNode(root, labelStep(label)) != null
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Digita [text] substituindo o conteúdo do campo: o de nome
+     * [field] quando dado (precisa casar o nome), senão o focado ou o
+     * primeiro campo editável da tela.
+     */
+    fun screenType(
+        text: String,
+        field: String?,
+        timeoutMs: Long = 6_000L,
+        onResult: (Boolean) -> Unit
+    ) {
+        pollScreen(timeoutMs, scroll = false, {
+            val root = targetRoot() ?: return@pollScreen false
+            val target = if (field.isNullOrBlank()) {
+                focusedEditable() ?: findEditable(
+                    root,
+                    NexaAutoStep(
+                        kind = NexaAutoStep.TYPE,
+                        description = "digitar"
+                    )
+                )
+            } else {
+                findEditableByName(root, field)
+            }
+            target != null && typeInto(target, text)
+        }, onResult)
+    }
+
+    /** Campo editável cujo nome/dica casa com [field]; sem chute. */
+    private fun findEditableByName(
+        root: AccessibilityNodeInfo,
+        field: String
+    ): AccessibilityNodeInfo? {
+        val wanted = CommandParser.normalize(field)
+        // Sinônimos comuns: "digitar em busca" acha o campo
+        // "Pesquisar notas" do Keep e afins.
+        val variants = when (wanted) {
+            "busca", "pesquisar", "pesquisa", "search" ->
+                listOf(wanted, "pesquisar", "buscar", "busca", "search")
+            "mensagem", "texto" ->
+                listOf(wanted, "mensagem", "digite", "escreva")
+            else -> listOf(wanted)
+        }
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = Int.MAX_VALUE
+        collectNodes(root) { node ->
+            val editable = node.isEditable ||
+                node.className?.toString()?.endsWith("EditText") == true
+            if (!editable) return@collectNodes
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                node.hintText?.toString()
+            } else {
+                null
+            }
+            val label = CommandParser.normalize(
+                listOfNotNull(
+                    node.contentDescription?.toString(), hint
+                ).joinToString(" ")
+            )
+            val idSuffix = node.viewIdResourceName
+                ?.substringAfterLast('/')?.lowercase()
+            val score = when {
+                label == wanted -> 0
+                variants.any { label.startsWith("$it ") } -> 1
+                variants.any { label.contains(" $it") } -> 2
+                idSuffix != null &&
+                    CommandParser.normalize(idSuffix.replace('_', ' ')) in
+                    variants -> 3
+                else -> null
+            }
+            if (score != null && score < bestScore) {
+                best = node
+                bestScore = score
+            }
+        }
+        return best
+    }
+
+    /** Rola uma vez para baixo ([forward]) ou para cima. */
+    fun screenScrollOnce(forward: Boolean): Boolean =
+        scrollOnce(forward, 0.55f)
+
+    /**
+     * Lê um valor da tela: sem [label], o resumo do texto visível;
+     * com rótulo, o texto do elemento com esse nome (preferindo o que
+     * traz número, ex.: "Total: R$ 50"). Null se não achar. Só lê no
+     * momento do bloco e devolve para a variável da ação.
+     */
+    fun screenReadValue(label: String?): String? {
+        return try {
+            if (label.isNullOrBlank()) {
+                NexaScreenControl.summarizeVisibleText(visibleTexts())
+                    .ifBlank { null }
+            } else {
+                val root = targetRoot() ?: return null
+                val wanted = CommandParser.normalize(label)
+                var best: String? = null
+                var bestScore = Int.MAX_VALUE
+                collectNodes(root) { node ->
+                    if (!node.isVisibleToUser) return@collectNodes
+                    val raw = listOfNotNull(
+                        node.text?.toString(),
+                        node.contentDescription?.toString()
+                    ).joinToString(" ").replace(Regex("\\s+"), " ").trim()
+                    if (raw.isBlank()) return@collectNodes
+                    val normalized = CommandParser.normalize(raw)
+                    val base = when {
+                        normalized == wanted -> 10
+                        normalized.startsWith("$wanted ") -> 0
+                        normalized.contains(" $wanted ") ||
+                            normalized.endsWith(" $wanted") -> 2
+                        normalized.contains(wanted) -> 4
+                        else -> return@collectNodes
+                    }
+                    // Elemento com número (preço, total) vale mais que
+                    // o rótulo sozinho.
+                    val score = base -
+                        if (raw.any { it.isDigit() }) 3 else 0
+                    if (score < bestScore) {
+                        best = raw
+                        bestScore = score
+                    }
+                }
+                best
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * Raiz da janela do aplicativo de baixo. Com a faixa do Nexa aberta
      * a janela ativa é a nossa; por isso procura nas janelas interativas
@@ -1578,6 +1801,35 @@ class NexaAccessibilityService : AccessibilityService() {
                     NexaAutoStep.BACK -> {
                         if (performGlobalAction(GLOBAL_ACTION_BACK)) next()
                         else fail("Não consegui voltar na tela do ${plan.appLabel}.")
+                    }
+                    NexaAutoStep.WAIT_MS -> {
+                        val waitMs = (step.text?.toLongOrNull() ?: 0L)
+                            .coerceIn(0L, 120_000L)
+                        mainHandler.postDelayed({
+                            if (generation == autoGeneration) next()
+                            else onResult(false, "Automação cancelada.")
+                        }, waitMs)
+                    }
+                    NexaAutoStep.COND_CLICK_ELSE_BACK -> {
+                        // Condição de caminho editado: espera o nome
+                        // aparecer (rolando) e toca; se não aparecer,
+                        // volta. Não aparecer não é falha.
+                        val root = rootInActiveWindow
+                        val target = root?.let { findClickable(it, step) }
+                        when {
+                            target != null && target.performAction(
+                                AccessibilityNodeInfo.ACTION_CLICK
+                            ) -> next()
+                            System.currentTimeMillis() - startedAt <
+                                step.timeoutMs -> {
+                                if (step.scroll) scrollScreenForward()
+                                mainHandler.postDelayed({ attempt() }, 550L)
+                            }
+                            else -> {
+                                performGlobalAction(GLOBAL_ACTION_BACK)
+                                next()
+                            }
+                        }
                     }
                     NexaAutoStep.WAIT_TEXT -> {
                         val root = rootInActiveWindow

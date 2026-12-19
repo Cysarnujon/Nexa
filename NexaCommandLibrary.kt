@@ -228,6 +228,9 @@ object NexaCommandLibrary {
                         ok("Preparar o celular (exemplo)", "preparar o celular", "Exemplo editável em ☰ › ⚡ Ações"),
                         model("Executar ação própria", "ação ", "Complete com o nome criado em ☰ › ⚡ Ações; ou fale só o nome"),
                         ok("Criar ação com blocos", "ajuda", "Menu lateral ☰ › ⚡ Ações: falar, abrir app/site, chamar endereço, post, esperar, vibrar, lanterna, volume mídia, brilho, comando, rotina, voltar/início/recentes/notificações"),
+                        lock("Blocos de tela de qualquer app", "ajuda", "Nas ⚡ Ações: tocar: Salvar, digitar: texto, digitar em busca: texto, rolar até achar: Nome, esperar aparecer: Nome, ler valor: Total -> total. Precisa da acessibilidade ligada; sem IA"),
+                        ok("Lógica: se, repetir, variável e conta", "ajuda", "Nas ⚡ Ações: se: tela tem X / bateria acima de 50 / hora entre 8 e 18 / wifi Casa / {total} > 50, senão, fim se; repetir: 3 e repetir até aparecer: Nome; guardar: nome = valor; conta: total = {preco} * 2. Use {variavel} nos outros blocos"),
+                        ok("Editor visual de blocos", "ajuda", "☰ › ⚡ Ações › Editor visual: toque em ＋ Bloco, preencha o campo, reordene com ↑ ↓, edite com ✏️ e apague com 🗑. O editor de texto continua como alternativa"),
                         ok("Exportar/importar ação", "ajuda", "JSON de copiar e colar, em ☰ › ⚡ Ações")
                     )
                 ),
@@ -483,6 +486,7 @@ object NexaCommandLibrary {
                         lock("Parar gravação", "para de gravar o caminho"),
                         lock("Executar caminho gravado", "executa o caminho teste"),
                         lock("Listar caminhos gravados", "lista os caminhos gravados"),
+                        lock("Editar caminho gravado", "ajuda", "Aba Acessibilidade › Caminhos gravados › Editar passos: trocar nome do botão/texto digitado, inserir espera, digitação ou “se aparecer X, toca; senão, volta”, apagar e reordenar — sem gravar de novo"),
                         lock("Cancelar automação", "cancela a automação", "Para a tarefa em andamento na hora")
                     )
                 )
