@@ -155,6 +155,10 @@ sealed class NexaCommand {
     // "Nexa, pensa ..." força o Gemini mesmo que a frase parecesse um
     // comando conhecido. prompt normalizado (sem acento/caixa).
     data class AskAi(val prompt: String) : NexaCommand()
+    // Autonomia por mapeamento de apps (Agenda/Relógio/Keep/YouTube e
+    // caminhos gravados): tarefa conhecida executada por acessibilidade
+    // + intents oficiais, sem IA. Ver NexaAppMaps.
+    data class AppAutomation(val task: NexaAppTask) : NexaCommand()
     object WhatTime : NexaCommand()
     object WhatDate : NexaCommand()
     object WhatDay : NexaCommand()
@@ -193,6 +197,10 @@ object CommandParser {
         // IA explícita primeiro: "pergunta pra IA liga a lanterna" é
         // para a IA pensar, não para executar direto pela regra.
         parseAskAi(text)?.let { return it }
+        // Apps mapeados antes de memória/rotina/YouTube/alarme: "anota
+        // no keep", "cria evento na agenda" e "alarme no relógio" têm
+        // destino explícito e não podem cair nos parsers genéricos.
+        parseAppAutomation(text)?.let { return it }
         parseInfo(text)?.let { return it }
         // Perguntas ancoradas no início da frase ("como está o clima",
         // "quanto é 2+2", "converte 10 km..."): não roubam memória/busca/
@@ -614,6 +622,232 @@ object CommandParser {
         val domain = Regex("^(?:abre|abrir|acessa|acessar)\\s+([a-z0-9-]+(?:\\.[a-z0-9-]+)+\\S*)$")
             .find(rawLower.trim())
         if (domain != null) return NexaCommand.OpenSite(domain.groupValues[1])
+        return null
+    }
+
+
+    // ------------------------------------------- apps mapeados (autonomia)
+
+    /**
+     * Tarefas dentro dos apps mapeados do Fernando: Google Agenda,
+     * Relógio, Google Keep e YouTube, mais caminhos gravados. Só casa
+     * com destino explícito (nome do app ou objeto inequívoco como
+     * "evento"/"cronômetro"), para não roubar comandos genéricos:
+     * "alarme para as 7" continua SetAlarm, "anota que..." continua
+     * memória e "toca música" continua arquivo do aparelho.
+     */
+    private fun parseAppAutomation(text: String): NexaCommand? {
+        fun task(
+            app: String, action: String, text: String? = null,
+            hour: Int? = null, minute: Int? = null, dayOffset: Int = 0,
+            seconds: Int? = null, items: List<String> = emptyList()
+        ) = NexaCommand.AppAutomation(
+            NexaAppTask(app, action, text, hour, minute, dayOffset, seconds, items)
+        )
+        val tokens = text.split(' ')
+
+        // Cancelar automação em andamento / gravação de caminho.
+        if (text in setOf(
+                "cancela a automacao", "cancelar automacao", "cancela automacao",
+                "para a automacao", "parar a automacao", "para automacao"
+            )
+        ) return task("", NexaAppMaps.CANCEL)
+        if (text in setOf(
+                "para de gravar o caminho", "para de gravar caminho",
+                "termina de gravar o caminho", "encerra a gravacao do caminho",
+                "para a gravacao do caminho", "salva o caminho gravado"
+            )
+        ) return task("", NexaAppMaps.RECORD_STOP)
+        Regex("""^(?:grava|gravar|grave|comeca a gravar|inicia a gravacao d[eo]) (?:um |o )?caminho (?:chamado |com o nome |de nome )?(.+)$""")
+            .matchEntire(text)?.let {
+                val name = it.groupValues[1].trim()
+                if (name.isNotBlank()) return task("", NexaAppMaps.RECORD_START, name)
+            }
+        Regex("""^(?:executa|executar|roda|rodar|faz|fazer) (?:o )?caminho (.+)$""")
+            .matchEntire(text)?.let {
+                val name = it.groupValues[1].trim()
+                if (name.isNotBlank()) return task("", NexaAppMaps.RECORD_RUN, name)
+            }
+        if (text in setOf(
+                "lista os caminhos gravados", "quais caminhos gravados",
+                "mostra os caminhos gravados", "meus caminhos gravados",
+                "lista caminhos gravados"
+            )
+        ) return task("", NexaAppMaps.RECORD_LIST)
+        Regex("""^(?:apaga|apagar|exclui|excluir|remove|remover) (?:o )?caminho (.+)$""")
+            .matchEntire(text)?.let {
+                val name = it.groupValues[1].trim()
+                if (name.isNotBlank()) return task("", NexaAppMaps.RECORD_DELETE, name)
+            }
+
+        val mentionsCalendar = text.contains("google agenda") ||
+            text.contains("calendario") ||
+            (text.contains("agenda") && text.contains("evento"))
+        val mentionsKeep = "keep" in tokens
+        val mentionsClock = text.contains("relogio") || text.contains("cronometro")
+
+        // ---------------------------------------------------------- Agenda
+        if (mentionsCalendar || text.contains("evento")) {
+            if (text.contains("hoje") && tokens.first() in setOf("abre", "abrir", "mostra", "mostrar", "vai")) {
+                return task(NexaAppMaps.APP_CALENDAR, NexaAppMaps.OPEN_TODAY)
+            }
+            if ((text.contains("semana") || text.contains("semanal")) &&
+                tokens.first() in setOf("abre", "abrir", "mostra", "mostrar", "vai")
+            ) {
+                return task(NexaAppMaps.APP_CALENDAR, NexaAppMaps.OPEN_WEEK)
+            }
+            Regex("""^(?:busca|buscar|procura|procurar|pesquisa|pesquisar) (?:o |um )?evento (.+?)(?: na (?:google )?agenda| no calendario)?$""")
+                .matchEntire(text)?.let {
+                    val query = it.groupValues[1].trim()
+                    if (query.isNotBlank()) {
+                        return task(NexaAppMaps.APP_CALENDAR, NexaAppMaps.SEARCH_EVENT, query)
+                    }
+                }
+            if (text.contains("evento") && tokens.first() in setOf(
+                    "cria", "criar", "crie", "marca", "marcar", "marque",
+                    "agenda", "agendar", "agende", "adiciona", "adicionar",
+                    "coloca", "colocar", "poe", "novo"
+                )
+            ) {
+                // Título = o que sobra sem verbo/"evento"/destino/data/hora.
+                var title = text
+                    .replace(Regex("""^(?:cria|criar|crie|marca|marcar|marque|agenda|agendar|agende|adiciona|adicionar|coloca|colocar|poe|novo) (?:um |o |uma )?evento ?"""), "")
+                    .replace(Regex("""\b(?:na|no) (?:google )?(?:agenda|calendario)\b"""), " ")
+                    .replace(Regex("""\b(?:amanha|hoje|depois de amanha)\b"""), " ")
+                    .replace(Regex("""\b(?:as|pras|para as|pra as) \d{1,2}(?:h\d{0,2}| \d{1,2})?\b"""), " ")
+                    .replace(Regex("""\b\d{1,2}h\d{0,2}\b"""), " ")
+                    .replace(Regex("""\s+"""), " ").trim()
+                    .removePrefix("de ").removePrefix("para ").trim()
+                if (title.isBlank()) title = "Novo evento"
+                val time = findClockTime(tokens)
+                val dayOffset = when {
+                    text.contains("depois de amanha") -> 2
+                    text.contains("amanha") -> 1
+                    else -> 0
+                }
+                return task(
+                    NexaAppMaps.APP_CALENDAR, NexaAppMaps.CREATE_EVENT, title,
+                    hour = time?.first, minute = time?.second, dayOffset = dayOffset
+                )
+            }
+            if (mentionsCalendar && tokens.first() in setOf("abre", "abrir", "entra")) {
+                return task(NexaAppMaps.APP_CALENDAR, NexaAppMaps.OPEN_TODAY)
+            }
+        }
+
+        // ------------------------------------------------------------ Keep
+        if (mentionsKeep) {
+            Regex("""^(?:busca|buscar|procura|procurar|pesquisa|pesquisar) (?:a |uma )?nota (.+?)(?: no keep)?$""")
+                .matchEntire(text)?.let {
+                    val query = it.groupValues[1].trim()
+                    if (query.isNotBlank()) {
+                        return task(NexaAppMaps.APP_KEEP, NexaAppMaps.SEARCH_NOTE, query)
+                    }
+                }
+            Regex("""^(?:fixa|fixar|fixe) (?:a )?nota (.+?)(?: no keep)?$""")
+                .matchEntire(text)?.let {
+                    val query = it.groupValues[1].trim()
+                    if (query.isNotBlank()) {
+                        return task(NexaAppMaps.APP_KEEP, NexaAppMaps.PIN_NOTE, query)
+                    }
+                }
+            // Lista: "cria uma lista de compras no keep com leite, pao e ovos"
+            // (vírgulas somem na normalização; itens vêm depois de "com").
+            if (text.contains("lista")) {
+                val afterCom = text.substringAfter(" com ", "")
+                val items = afterCom
+                    .removeSuffix(" no keep").trim()
+                    .split(Regex("""\s+e\s+"""))
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                if (items.isNotEmpty()) {
+                    return task(
+                        NexaAppMaps.APP_KEEP, NexaAppMaps.CREATE_LIST,
+                        text = items.joinToString("\n"), items = items
+                    )
+                }
+            }
+            Regex("""^(?:cria|criar|crie|anota|anotar|anote|salva|salvar|escreve|escrever|nova|novo) (?:uma |um )?nota (?:no keep )?(?:dizendo |com o texto |escrito )?(.+)$""")
+                .matchEntire(text)?.let {
+                    val note = it.groupValues[1].removeSuffix(" no keep").trim()
+                    if (note.isNotBlank()) {
+                        return task(NexaAppMaps.APP_KEEP, NexaAppMaps.CREATE_NOTE, note)
+                    }
+                }
+            Regex("""^(?:anota|anotar|anote|salva|salvar|escreve|escrever) no keep (.+)$""")
+                .matchEntire(text)?.let {
+                    val note = it.groupValues[1].trim()
+                    if (note.isNotBlank()) {
+                        return task(NexaAppMaps.APP_KEEP, NexaAppMaps.CREATE_NOTE, note)
+                    }
+                }
+            Regex("""^(?:anota|anotar|anote|salva|salvar|escreve|escrever) (.+?) no keep$""")
+                .matchEntire(text)?.let {
+                    val note = it.groupValues[1].trim()
+                    if (note.isNotBlank()) {
+                        return task(NexaAppMaps.APP_KEEP, NexaAppMaps.CREATE_NOTE, note)
+                    }
+                }
+        }
+
+        // --------------------------------------------------------- Relógio
+        if (text.contains("cronometro")) {
+            return when {
+                text.contains("pausa") || text.contains("para o") ||
+                    text.contains("parar") ->
+                    task(NexaAppMaps.APP_CLOCK, NexaAppMaps.STOPWATCH_PAUSE)
+                text.contains("zera") || text.contains("zerar") ||
+                    text.contains("redefine") || text.contains("reinicia") ->
+                    task(NexaAppMaps.APP_CLOCK, NexaAppMaps.STOPWATCH_RESET)
+                else -> task(NexaAppMaps.APP_CLOCK, NexaAppMaps.STOPWATCH_START)
+            }
+        }
+        if (mentionsClock) {
+            if (text.contains("alarme") && tokens.first() in setOf(
+                    "abre", "abrir", "mostra", "mostrar", "vai", "ver"
+                )
+            ) {
+                return task(NexaAppMaps.APP_CLOCK, NexaAppMaps.OPEN_ALARMS)
+            }
+            if (text.contains("timer") || text.contains("temporizador")) {
+                val duration = parseDuration(tokens)
+                if (duration != null && duration.seconds > 0) {
+                    return task(
+                        NexaAppMaps.APP_CLOCK, NexaAppMaps.CREATE_TIMER,
+                        seconds = duration.seconds
+                    )
+                }
+            }
+            if (text.contains("alarme") || text.contains("despertador")) {
+                val time = findClockTime(tokens)
+                if (time != null) {
+                    return task(
+                        NexaAppMaps.APP_CLOCK, NexaAppMaps.CREATE_ALARM,
+                        hour = time.first, minute = time.second
+                    )
+                }
+            }
+        }
+
+        // --------------------------------------------------------- YouTube
+        // Buscar E tocar o primeiro resultado (a busca sozinha continua
+        // no parser do YouTube).
+        if ("youtube" in tokens &&
+            (text.contains("primeiro resultado") || text.contains("primeiro video")) &&
+            (text.contains("toca") || text.contains("tocar") ||
+                text.contains("abre") || text.contains("abrir") ||
+                text.contains("busca") || text.contains("procura"))
+        ) {
+            var query = text
+                .replace("no youtube", " ").replace("youtube", " ")
+                .replace(Regex("""^(?:busca|buscar|procura|procurar|pesquisa|pesquisar|toca|tocar|abre|abrir) """), "")
+                .replace(Regex("""\b(?:e )?(?:toca|tocar|abre|abrir) (?:o )?primeiro (?:resultado|video)\b"""), " ")
+                .replace(Regex("""\bprimeiro (?:resultado|video) de\b"""), " ")
+                .replace(Regex("""\s+"""), " ").trim()
+                .removePrefix("de ").trim()
+            if (query.isNotBlank()) {
+                return task(NexaAppMaps.APP_YOUTUBE, NexaAppMaps.YOUTUBE_SEARCH_PLAY, query)
+            }
+        }
         return null
     }
 

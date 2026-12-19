@@ -373,6 +373,49 @@ aparelho, com contexto mínimo, e frase com cara de senha/token/
 cartão/CPF nem é enviada. Se bater o limite gratuito (erro 429), o
 Nexa avisa e as regras locais continuam funcionando.
 
+
+## Autonomia nos seus apps (mapeamento, sem IA)
+
+Com a acessibilidade ligada, o Nexa executa tarefas **dentro** do
+Google Agenda, do Relógio, do Google Keep e do YouTube, tocando nos
+botões pelo nome (nunca por posição fixa na tela) e usando os
+caminhos oficiais do Android quando existem. Nada disso depende do
+Gemini: a IA continua sendo só reserva para frase não entendida (e,
+se um caminho mapeado falhar com a chave ligada, ele pede uma
+sugestão uma única vez).
+
+Exemplos:
+
+- "cria um evento dentista amanhã às 15 na agenda" — abre o evento
+  preenchido e toca em Salvar.
+- "abre hoje na google agenda" / "abre a semana na google agenda" /
+  "busca evento dentista na agenda".
+- "cria alarme para as 7 no relógio" / "timer de 10 minutos no
+  relógio" / "abre os alarmes no relógio".
+- "inicia o cronômetro" / "pausa o cronômetro" / "zera o cronômetro".
+- "anota no keep comprar leite" / "cria uma lista de compras no keep
+  com leite e ovos" / "busca nota compras no keep" / "fixa a nota
+  compras no keep".
+- "busca Gusttavo Lima no YouTube e toca o primeiro resultado"
+  (curtir, inscrever-se, tela cheia etc. já estavam na categoria
+  YouTube da biblioteca).
+
+Ensinar caminho novo: diga "grava um caminho chamado teste", vá ao
+aplicativo e toque nos botões na ordem certa, depois diga "para de
+gravar o caminho" (ou toque em Parar gravação na notificação). O
+Nexa guarda só os rótulos dos botões tocados — não guarda texto
+digitado nem conteúdo da tela — e depois executa sozinho com
+"executa o caminho teste". "Lista os caminhos gravados" mostra os
+que existem; "apaga o caminho teste" remove.
+
+Durante uma automação, o progresso aparece na tela e numa
+notificação com botão **Cancelar**; por voz, "cancela a automação"
+para na hora. Se um botão não for encontrado (o app mudou o visual
+ou o elemento não tem nome acessível), a tarefa para e o Nexa fala
+exatamente o que não achou, em vez de fingir que fez. Sem
+acessibilidade ligada, ele abre o aplicativo já preenchido e diz o
+toque que falta para você terminar.
+
 ## Fases futuras
 
 - Mais teclas da TV (direcional, OK, menu) por voz.

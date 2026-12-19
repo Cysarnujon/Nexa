@@ -2,6 +2,7 @@ package com.nexus.nexa
 
 import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Notification
@@ -30,6 +31,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.view.KeyEvent
+import android.graphics.Path
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -95,6 +97,8 @@ class NexaAccessibilityService : AccessibilityService() {
         const val KEY_STRIP_RESUMED_AT = "diag_strip_resumed_at"
 
         private const val WAKE_CHANNEL_ID = "nexa_acordar_silencioso"
+        private const val AUTOMATION_CHANNEL_ID = "nexa_automacao"
+        private const val AUTOMATION_NOTIFICATION_ID = 4202
         private const val WAKE_NOTIFICATION_ID = 4201
         private const val VERIFY_FOREGROUND_MS = 1000L
 
@@ -409,6 +413,10 @@ class NexaAccessibilityService : AccessibilityService() {
      * comando do YouTube pede um botão (ver [clickYoutubeSequence]).
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            observeRecordedClick(event)
+            return
+        }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName || pkg == lastForegroundPackage) return
@@ -891,6 +899,521 @@ class NexaAccessibilityService : AccessibilityService() {
         mainHandler.postDelayed({ perform(action) }, delayMs)
     }
 
+    // ---------------------------------- autonomia por mapeamento de apps
+
+    /**
+     * Motor genérico dos planos de [NexaAppMaps]: executa os passos em
+     * sequência no app-alvo, procurando cada elemento por rótulo/id
+     * (nunca por posição fixa), com espera, rolagem e timeout por passo.
+     * Falha é honesta: para no passo que não achou e devolve o motivo.
+     * Cancelável por voz ("cancela a automação") ou pelo botão da
+     * notificação de progresso. Sem IA em nenhum ponto.
+     */
+    private var autoGeneration = 0
+    private var autoRunning = false
+    private var autoTitle: String? = null
+
+    fun isAutomationRunning(): Boolean = autoRunning
+
+    fun cancelAutomation(): Boolean {
+        if (!autoRunning) return false
+        autoGeneration++
+        autoRunning = false
+        autoTitle = null
+        cancelAutomationNotification()
+        return true
+    }
+
+    fun runAppPlan(
+        plan: NexaAppPlan,
+        onProgress: (String) -> Unit,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (autoRunning) {
+            onResult(
+                false,
+                "Já estou executando “${autoTitle ?: "outra automação"}”. " +
+                    "Diga “cancela a automação” se quiser parar."
+            )
+            return
+        }
+        val generation = ++autoGeneration
+        autoRunning = true
+        autoTitle = plan.title
+        showAutomationNotification(plan.title, recording = false)
+        onProgress("Automatizando: ${plan.title}…")
+        runAutoStep(plan, 0, generation, onProgress) { ok, message ->
+            if (generation == autoGeneration) {
+                autoRunning = false
+                autoTitle = null
+                cancelAutomationNotification()
+            }
+            onResult(ok, message)
+        }
+    }
+
+    private fun runAutoStep(
+        plan: NexaAppPlan,
+        index: Int,
+        generation: Int,
+        onProgress: (String) -> Unit,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (generation != autoGeneration) {
+            onResult(false, "Automação cancelada.")
+            return
+        }
+        if (index >= plan.steps.size) {
+            onResult(true, plan.successText)
+            return
+        }
+        val step = plan.steps[index]
+        onProgress("Automatizando: ${step.description}…")
+        val startedAt = System.currentTimeMillis()
+        var scrolls = 0
+
+        fun next() {
+            // Respiro para a tela do app desenhar após o toque.
+            mainHandler.postDelayed(
+                { runAutoStep(plan, index + 1, generation, onProgress, onResult) },
+                650L
+            )
+        }
+        fun fail(reason: String) {
+            if (step.optional) next() else onResult(false, reason)
+        }
+        lateinit var attempt: () -> Unit
+        fun retryOrFail(reason: String) {
+            val elapsed = System.currentTimeMillis() - startedAt
+            when {
+                generation != autoGeneration ->
+                    onResult(false, "Automação cancelada.")
+                step.scroll && scrolls < 5 && elapsed < step.timeoutMs + 4_000L -> {
+                    scrolls++
+                    scrollScreenForward()
+                    mainHandler.postDelayed({ attempt() }, 550L)
+                }
+                elapsed < step.timeoutMs ->
+                    mainHandler.postDelayed({ attempt() }, 400L)
+                else -> fail(reason)
+            }
+        }
+        attempt = attempt@{
+            if (generation != autoGeneration) {
+                onResult(false, "Automação cancelada.")
+                return@attempt
+            }
+            try {
+                when (step.kind) {
+                    NexaAutoStep.OPEN_PACKAGE -> {
+                        val pkg = step.text.orEmpty()
+                        val launch = packageManager.getLaunchIntentForPackage(pkg)
+                        if (launch == null) {
+                            fail(
+                                "Não achei o aplicativo ${plan.appLabel} " +
+                                    "instalado neste aparelho."
+                            )
+                        } else {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(launch)
+                            waitForPackage(pkg, step, generation) { ok ->
+                                if (ok) next() else fail(
+                                    "Abri o ${plan.appLabel}, mas ele não " +
+                                        "veio para a frente a tempo."
+                                )
+                            }
+                        }
+                    }
+                    NexaAutoStep.WAIT_PACKAGE -> {
+                        waitForPackage(step.text.orEmpty(), step, generation) { ok ->
+                            if (ok) next() else fail(
+                                "O ${plan.appLabel} não abriu a tempo. " +
+                                    "Confira se ele está instalado e tente de novo."
+                            )
+                        }
+                    }
+                    NexaAutoStep.CLICK -> {
+                        val root = rootInActiveWindow
+                        val target = root?.let { findClickable(it, step) }
+                        if (target != null &&
+                            target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        ) {
+                            next()
+                        } else {
+                            retryOrFail(
+                                "Não achei “${step.labels.firstOrNull() ?: step.description}” " +
+                                    "na tela do ${plan.appLabel} para ${step.description}. " +
+                                    "O aplicativo pode ter mudado o visual ou o " +
+                                    "elemento não tem nome acessível."
+                            )
+                        }
+                    }
+                    NexaAutoStep.TYPE -> {
+                        val root = rootInActiveWindow
+                        val field = root?.let { findEditable(it, step) }
+                        val typed = field != null && typeInto(field, step.text.orEmpty())
+                        if (typed) {
+                            next()
+                        } else {
+                            retryOrFail(
+                                "Não achei o campo para ${step.description} " +
+                                    "na tela do ${plan.appLabel}."
+                            )
+                        }
+                    }
+                    NexaAutoStep.BACK -> {
+                        if (performGlobalAction(GLOBAL_ACTION_BACK)) next()
+                        else fail("Não consegui voltar na tela do ${plan.appLabel}.")
+                    }
+                    NexaAutoStep.WAIT_TEXT -> {
+                        val root = rootInActiveWindow
+                        val found = root != null && findAnyNode(root, step) != null
+                        if (found) next() else retryOrFail(
+                            "Não vi “${step.labels.firstOrNull().orEmpty()}” " +
+                                "na tela do ${plan.appLabel}."
+                        )
+                    }
+                    NexaAutoStep.FIRST_YOUTUBE_RESULT -> {
+                        if (clickFirstYoutubeResultNow()) {
+                            next()
+                        } else {
+                            retryOrFail(
+                                "Não achei um resultado de vídeo visível " +
+                                    "na busca do YouTube."
+                            )
+                        }
+                    }
+                    else -> fail("Passo de automação desconhecido: ${step.kind}.")
+                }
+            } catch (e: Exception) {
+                fail(
+                    "Não consegui ${step.description} no ${plan.appLabel} " +
+                        "(${e.message ?: "erro"})."
+                )
+            }
+        }
+        attempt()
+    }
+
+    private fun waitForPackage(
+        pkg: String,
+        step: NexaAutoStep,
+        generation: Int,
+        onDone: (Boolean) -> Unit
+    ) {
+        val startedAt = System.currentTimeMillis()
+        fun poll() {
+            if (generation != autoGeneration) {
+                onDone(false)
+                return
+            }
+            val current = try {
+                rootInActiveWindow?.packageName?.toString()
+            } catch (_: Exception) {
+                null
+            }
+            when {
+                current == pkg -> onDone(true)
+                System.currentTimeMillis() - startedAt < step.timeoutMs ->
+                    mainHandler.postDelayed({ poll() }, 350L)
+                else -> onDone(false)
+            }
+        }
+        poll()
+    }
+
+    /** Pontuação do casamento rótulo/id; menor é melhor, null não casa. */
+    private fun matchScore(
+        node: AccessibilityNodeInfo,
+        step: NexaAutoStep
+    ): Int? {
+        val idSuffix = node.viewIdResourceName
+            ?.substringAfterLast('/')?.lowercase()
+        if (idSuffix != null && idSuffix in step.ids) return 0
+        val label = nodeLabel(node)
+        if (label.isBlank()) return null
+        var best: Int? = null
+        for (wanted in step.labels) {
+            val score = when {
+                label == wanted -> 1
+                label.startsWith("$wanted ") -> 2
+                label.contains(" $wanted ") || label.endsWith(" $wanted") -> 3
+                else -> null
+            }
+            if (score != null && (best == null || score < best)) best = score
+        }
+        return best
+    }
+
+    private fun findClickable(
+        root: AccessibilityNodeInfo,
+        step: NexaAutoStep
+    ): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = Int.MAX_VALUE
+        collectNodes(root) { node ->
+            val score = matchScore(node, step)
+            if (score != null && score < bestScore) {
+                // Campo editável com o texto procurado não é o botão
+                // (ex.: busca já digitada); só vale por id exato.
+                if (node.isEditable && score > 0) return@collectNodes
+                val clickable = clickableSelfOrParent(node)
+                if (clickable != null) {
+                    best = clickable
+                    bestScore = score
+                }
+            }
+        }
+        return best
+    }
+
+    private fun findAnyNode(
+        root: AccessibilityNodeInfo,
+        step: NexaAutoStep
+    ): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = Int.MAX_VALUE
+        collectNodes(root) { node ->
+            val score = matchScore(node, step)
+            if (score != null && score < bestScore) {
+                best = node
+                bestScore = score
+            }
+        }
+        return best
+    }
+
+    private fun findEditable(
+        root: AccessibilityNodeInfo,
+        step: NexaAutoStep
+    ): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = Int.MAX_VALUE
+        var firstEditable: AccessibilityNodeInfo? = null
+        collectNodes(root) { node ->
+            val editable = node.isEditable ||
+                node.className?.toString()?.endsWith("EditText") == true
+            if (!editable) return@collectNodes
+            if (firstEditable == null) firstEditable = node
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                node.hintText?.toString()
+            } else {
+                null
+            }
+            val label = CommandParser.normalize(
+                listOfNotNull(
+                    node.text?.toString(),
+                    node.contentDescription?.toString(),
+                    hint
+                ).joinToString(" ")
+            )
+            val idSuffix = node.viewIdResourceName
+                ?.substringAfterLast('/')?.lowercase()
+            val score = when {
+                idSuffix != null && idSuffix in step.ids -> 0
+                step.labels.any { label == it } -> 1
+                step.labels.any { label.startsWith(it) } -> 2
+                node.isFocused -> 3
+                else -> null
+            }
+            if (score != null && score < bestScore) {
+                best = node
+                bestScore = score
+            }
+        }
+        // Sem casamento de nome, o primeiro campo da tela de busca/editor
+        // é o destino natural da digitação.
+        return best ?: firstEditable
+    }
+
+    private fun typeInto(field: AccessibilityNodeInfo, text: String): Boolean {
+        return try {
+            field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    text
+                )
+            }
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Rola a tela para baixo: nó rolável ou gesto de deslizar. */
+    private fun scrollScreenForward() {
+        try {
+            val root = rootInActiveWindow
+            var scrolled = false
+            if (root != null) {
+                collectNodes(root) { node ->
+                    if (!scrolled && node.isScrollable &&
+                        node.performAction(
+                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        )
+                    ) {
+                        scrolled = true
+                    }
+                }
+            }
+            if (!scrolled) {
+                val metrics = resources.displayMetrics
+                val x = metrics.widthPixels / 2f
+                val path = Path().apply {
+                    moveTo(x, metrics.heightPixels * 0.72f)
+                    lineTo(x, metrics.heightPixels * 0.32f)
+                }
+                dispatchGesture(
+                    GestureDescription.Builder()
+                        .addStroke(
+                            GestureDescription.StrokeDescription(path, 0L, 280L)
+                        )
+                        .build(),
+                    null, null
+                )
+            }
+        } catch (_: Exception) {
+            // Sem rolagem, o passo falha pelo timeout com motivo honesto.
+        }
+    }
+
+    // ------------------------------------------- gravar caminho (ensinar)
+
+    private var recordingName: String? = null
+    private var recordingPackage: String? = null
+    private val recordingSteps = mutableListOf<NexaAutoStep>()
+    private var lastRecordedKey: String? = null
+    private var lastRecordedAt = 0L
+
+    fun isRecordingPath(): Boolean = recordingName != null
+
+    fun startRecordingPath(name: String): Boolean {
+        if (recordingName != null || autoRunning) return false
+        recordingName = name
+        recordingPackage = null
+        recordingSteps.clear()
+        lastRecordedKey = null
+        showAutomationNotification("Gravando caminho “$name”", recording = true)
+        return true
+    }
+
+    /** Para a gravação e devolve o caminho (null se não estava gravando). */
+    fun stopRecordingPath(): NexaRecordedPath? {
+        val name = recordingName ?: return null
+        val path = NexaRecordedPath(
+            name = name,
+            packageName = recordingPackage.orEmpty(),
+            steps = recordingSteps.toList(),
+            createdAt = System.currentTimeMillis()
+        )
+        recordingName = null
+        recordingPackage = null
+        recordingSteps.clear()
+        cancelAutomationNotification()
+        return path
+    }
+
+    /**
+     * Observa cliques durante a gravação explícita. Guarda só o rótulo/id
+     * do elemento tocado e o pacote — nunca texto digitado nem conteúdo
+     * da tela. Toques no próprio Nexa são ignorados.
+     */
+    private fun observeRecordedClick(event: AccessibilityEvent) {
+        val name = recordingName ?: return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
+        val node = try {
+            event.source
+        } catch (_: Exception) {
+            null
+        } ?: return
+        val label = nodeLabel(node)
+        val idSuffix = node.viewIdResourceName
+            ?.substringAfterLast('/')?.lowercase()
+        if (label.isBlank() && idSuffix.isNullOrBlank()) return
+        val key = "$pkg|$label|$idSuffix"
+        val now = System.currentTimeMillis()
+        if (key == lastRecordedKey && now - lastRecordedAt < 900L) return
+        lastRecordedKey = key
+        lastRecordedAt = now
+        if (recordingPackage == null) recordingPackage = pkg
+        // Caminho é de um app só: toque em outro app não entra.
+        if (pkg != recordingPackage) return
+        if (recordingSteps.size >= 40) return
+        recordingSteps.add(
+            NexaAutoStep(
+                kind = NexaAutoStep.CLICK,
+                labels = if (label.isNotBlank()) listOf(label) else emptyList(),
+                ids = if (!idSuffix.isNullOrBlank()) listOf(idSuffix) else emptyList(),
+                description = "tocar em “${label.ifBlank { idSuffix.orEmpty() }}” " +
+                    "no caminho “$name”",
+                scroll = true
+            )
+        )
+    }
+
+    // --------------------------------------- notificação de progresso
+
+    private fun showAutomationNotification(title: String, recording: Boolean) {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+                ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        AUTOMATION_CHANNEL_ID,
+                        "Automações do Nexa",
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+            }
+            val actionIntent = Intent(
+                this, NexaAutomationCancelReceiver::class.java
+            ).apply {
+                action = if (recording) {
+                    NexaAutomationCancelReceiver.ACTION_STOP_RECORDING
+                } else {
+                    NexaAutomationCancelReceiver.ACTION_CANCEL
+                }
+            }
+            val pending = PendingIntent.getBroadcast(
+                this, if (recording) 2 else 1, actionIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, AUTOMATION_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notification = builder
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Nexa")
+                .setContentText(title)
+                .setOngoing(true)
+                .addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    if (recording) "Parar gravação" else "Cancelar",
+                    pending
+                )
+                .build()
+            manager.notify(AUTOMATION_NOTIFICATION_ID, notification)
+        } catch (_: Exception) {
+            // Sem notificação, cancelar por voz continua valendo.
+        }
+    }
+
+    private fun cancelAutomationNotification() {
+        try {
+            getSystemService(NotificationManager::class.java)
+                ?.cancel(AUTOMATION_NOTIFICATION_ID)
+        } catch (_: Exception) {
+            // Nada a fazer.
+        }
+    }
+
     // ------------------------------------------- botões do YouTube na tela
 
     /**
@@ -942,7 +1465,12 @@ class NexaAccessibilityService : AccessibilityService() {
 
     /** Abre o primeiro resultado de vídeo visível na busca do YouTube. */
     fun clickYoutubeFirstResult(onResult: (Boolean) -> Unit) {
-        val clicked = try {
+        onResult(clickFirstYoutubeResultNow())
+    }
+
+    /** Uma tentativa de tocar no primeiro resultado visível do YouTube. */
+    private fun clickFirstYoutubeResultNow(): Boolean {
+        return try {
             val root = rootInActiveWindow
             if (root == null ||
                 root.packageName?.toString() != NexaYoutube.PACKAGE
@@ -970,7 +1498,6 @@ class NexaAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             false
         }
-        onResult(clicked)
     }
 
     private fun clickNodeWithLabel(
@@ -1104,5 +1631,51 @@ class NexaWakeActivity : Activity() {
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
+    }
+}
+
+/**
+ * Botões da notificação de automação: cancelar a tarefa em andamento ou
+ * parar a gravação de caminho, sem precisar abrir o Nexa.
+ */
+class NexaAutomationCancelReceiver : BroadcastReceiver() {
+
+    companion object {
+        const val ACTION_CANCEL = "com.nexus.nexa.CANCEL_AUTOMATION"
+        const val ACTION_STOP_RECORDING = "com.nexus.nexa.STOP_RECORDING"
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val service = NexaAccessibilityService.instance() ?: return
+        when (intent.action) {
+            ACTION_CANCEL -> {
+                if (service.cancelAutomation()) {
+                    NexaSpeechOutput.init(context)
+                    NexaSpeechOutput.speak("Automação cancelada.")
+                }
+            }
+            ACTION_STOP_RECORDING -> {
+                val path = service.stopRecordingPath() ?: return
+                NexaSpeechOutput.init(context)
+                if (path.steps.isEmpty() || path.packageName.isBlank()) {
+                    NexaSpeechOutput.speak(
+                        "Gravação encerrada sem nenhum toque válido; " +
+                            "não guardei o caminho “${path.name}”."
+                    )
+                } else {
+                    val paths = NexaRecordedPathStore.load(context)
+                        .filter {
+                            CommandParser.normalize(it.name) !=
+                                CommandParser.normalize(path.name)
+                        } + path
+                    NexaRecordedPathStore.save(context, paths)
+                    NexaSpeechOutput.speak(
+                        "Caminho “${path.name}” guardado com " +
+                            "${path.steps.size} toques. Diga “executa o " +
+                            "caminho ${path.name}” quando quiser."
+                    )
+                }
+            }
+        }
     }
 }

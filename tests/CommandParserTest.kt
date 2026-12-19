@@ -1192,4 +1192,149 @@ class CommandParserTest {
         assertEquals(NexaAiResult.Invalid, NexaAiLogic.parseModelJson(null))
         assertEquals("AIza…wxyz", NexaAiLogic.maskKey("AIza1234567890wxyz"))
     }
+
+    // --------------------------------- autonomia por mapeamento de apps
+
+    @Test
+    fun agendaMapeada() {
+        val create = parse("cria um evento dentista amanhã às 15 na agenda")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.APP_CALENDAR, create.task.app)
+        assertEquals(NexaAppMaps.CREATE_EVENT, create.task.action)
+        assertEquals("dentista", create.task.text)
+        assertEquals(15, create.task.hour)
+        assertEquals(1, create.task.dayOffset)
+        val today = parse("abre hoje na google agenda")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.OPEN_TODAY, today.task.action)
+        val week = parse("abre a semana na google agenda")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.OPEN_WEEK, week.task.action)
+        val search = parse("busca evento dentista na agenda")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.SEARCH_EVENT, search.task.action)
+        assertEquals("dentista", search.task.text)
+        // Plano: intent preenche, acessibilidade toca em Salvar.
+        val plan = NexaAppMaps.plan(create.task)!!
+        assertEquals("calendar_insert", plan.launch)
+        assertEquals(NexaAppMaps.PKG_CALENDAR, plan.packageName)
+        assertTrue(plan.steps.any { it.labels.contains("salvar") })
+    }
+
+    @Test
+    fun relogioMapeado() {
+        val alarm = parse("cria alarme para as 7 no relógio")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.CREATE_ALARM, alarm.task.action)
+        assertEquals(7, alarm.task.hour)
+        val timer = parse("timer de 10 minutos no relógio")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.CREATE_TIMER, timer.task.action)
+        assertEquals(600, timer.task.seconds)
+        val alarms = parse("abre os alarmes no relógio")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.OPEN_ALARMS, alarms.task.action)
+        fun stopwatch(phrase: String) =
+            (parse(phrase) as NexaCommand.AppAutomation).task.action
+        assertEquals(NexaAppMaps.STOPWATCH_START, stopwatch("inicia o cronômetro"))
+        assertEquals(NexaAppMaps.STOPWATCH_PAUSE, stopwatch("pausa o cronômetro"))
+        assertEquals(NexaAppMaps.STOPWATCH_RESET, stopwatch("zera o cronômetro"))
+        // Alarme/timer genéricos continuam nos parsers antigos.
+        assertTrue(parse("alarme para as 7") is NexaCommand.SetAlarm)
+        assertTrue(parse("timer de 10 minutos") is NexaCommand.SetTimer)
+        // Plano do cronômetro toca por rótulo, sem posição fixa.
+        val plan = NexaAppMaps.plan(
+            NexaAppTask(NexaAppMaps.APP_CLOCK, NexaAppMaps.STOPWATCH_START)
+        )!!
+        assertTrue(plan.steps.any { it.labels.contains("cronometro") })
+        assertTrue(plan.steps.any { it.labels.contains("iniciar") })
+    }
+
+    @Test
+    fun keepMapeado() {
+        val note = parse("anota no keep comprar leite")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.CREATE_NOTE, note.task.action)
+        assertEquals("comprar leite", note.task.text)
+        val list = parse("cria uma lista de compras no keep com leite e ovos")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.CREATE_LIST, list.task.action)
+        assertEquals(listOf("leite", "ovos"), list.task.items)
+        val search = parse("busca nota compras no keep")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.SEARCH_NOTE, search.task.action)
+        assertEquals("compras", search.task.text)
+        val pin = parse("fixa a nota compras no keep")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.PIN_NOTE, pin.task.action)
+        // "anota que" continua memória, não Keep.
+        assertTrue(parse("anota que preciso comprar leite") is NexaCommand.Remember)
+        val plan = NexaAppMaps.plan(pin.task)!!
+        assertEquals(NexaAppMaps.PKG_KEEP, plan.packageName)
+        assertTrue(plan.steps.any { it.labels.contains("fixar") })
+        assertTrue(plan.steps.any { it.kind == NexaAutoStep.TYPE })
+    }
+
+    @Test
+    fun youtubeBuscarETocarPrimeiro() {
+        val cmd = parse("busca gusttavo lima no youtube e toca o primeiro resultado")
+            as NexaCommand.AppAutomation
+        assertEquals(NexaAppMaps.YOUTUBE_SEARCH_PLAY, cmd.task.action)
+        assertEquals("gusttavo lima", cmd.task.text)
+        val plan = NexaAppMaps.plan(cmd.task)!!
+        assertEquals("youtube_search", plan.launch)
+        assertTrue(
+            plan.steps.any { it.kind == NexaAutoStep.FIRST_YOUTUBE_RESULT }
+        )
+        // Busca sozinha continua busca; pausa sozinha continua TV.
+        assertTrue(parse("procura no youtube gusttavo lima") is NexaCommand.YoutubeSearch)
+        assertTrue(parse("pausa") is NexaCommand.TvPause)
+    }
+
+    @Test
+    fun gravarCaminhoECancelar() {
+        fun action(phrase: String) =
+            (parse(phrase) as NexaCommand.AppAutomation).task
+        assertEquals(NexaAppMaps.RECORD_START, action("grava um caminho chamado teste").action)
+        assertEquals("teste", action("grava um caminho chamado teste").text)
+        assertEquals(NexaAppMaps.RECORD_STOP, action("para de gravar o caminho").action)
+        assertEquals(NexaAppMaps.RECORD_RUN, action("executa o caminho teste").action)
+        assertEquals(NexaAppMaps.RECORD_LIST, action("lista os caminhos gravados").action)
+        assertEquals(NexaAppMaps.RECORD_DELETE, action("apaga o caminho teste").action)
+        assertEquals(NexaAppMaps.CANCEL, action("cancela a automação").action)
+        // "cancela" sozinho continua confirmação pendente.
+        assertTrue(parse("cancela") is NexaCommand.ConfirmPending)
+        // Codec dos caminhos gravados ida e volta.
+        val path = NexaRecordedPath(
+            name = "abrir compras",
+            packageName = NexaAppMaps.PKG_KEEP,
+            steps = listOf(
+                NexaAutoStep(
+                    kind = NexaAutoStep.CLICK,
+                    labels = listOf("pesquisar"),
+                    ids = listOf("search"),
+                    description = "tocar em pesquisar"
+                )
+            ),
+            createdAt = 123L
+        )
+        val decoded = NexaRecordedPathCodec.decode(
+            NexaRecordedPathCodec.encode(listOf(path))
+        )
+        assertEquals(1, decoded.size)
+        assertEquals("abrir compras", decoded[0].name)
+        assertEquals(listOf("pesquisar"), decoded[0].steps[0].labels)
+        assertEquals(listOf("search"), decoded[0].steps[0].ids)
+        // Biblioteca de autonomia: frases executáveis reconhecidas.
+        val category = NexaCommandLibrary.categories
+            .first { it.title.startsWith("Autonomia") }
+        for (command in category.subcategories.flatMap { it.commands }) {
+            val phrase = command.phrase ?: continue
+            if (command.template) continue
+            assertTrue(
+                "frase da biblioteca não reconhecida: $phrase",
+                parse(phrase) !is NexaCommand.Unknown
+            )
+        }
+    }
 }

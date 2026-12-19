@@ -279,3 +279,34 @@ nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
 | Criar a chave | — | aistudio.google.com/apikey → Create API key → colar na aba Acessibilidade, seção IA → Salvar → Testar |
 | Privacidade | — | Chave só no aparelho, criptografada e mascarada; contexto mínimo; segredo (senha/token/cartão/CPF) não é enviado; plano gratuito pode ser usado pelo Google para melhorar produtos |
 | Limite | — | Contador de chamadas do dia na tela; erro 429 é avisado e as regras locais continuam |
+
+## 19. Autonomia por mapeamento de apps (sem IA)
+
+Motor genérico de passos no serviço de acessibilidade: abrir o app,
+esperar a tela, achar elemento por texto/descrição/id (pt/en), tocar,
+digitar, rolar até achar e voltar — cada passo com timeout e
+verificação. Se não achar, para e fala o que faltou. Progresso na
+tela e notificação com botão Cancelar; por voz, "cancela a
+automação". Onde há caminho oficial (intent), ele abre já preenchido
+e a acessibilidade só confirma/salva. Gemini não participa; só é
+chamado uma vez se o caminho falhar E a chave estiver ligada.
+
+| App | Tarefa | Exemplo | Como faz |
+| --- | --- | --- | --- |
+| Google Agenda | Criar evento | "cria um evento dentista amanhã às 15 na agenda" | 🔐 Intent de inserir preenchido + toque em Salvar |
+| Google Agenda | Hoje/semana | "abre hoje na google agenda" / "abre a semana na google agenda" | 🔐 Toque por rótulo |
+| Google Agenda | Buscar evento | "busca evento dentista na agenda" | 🔐 Pesquisar + digitar + abrir resultado |
+| Relógio | Criar alarme/timer | "cria alarme para as 7 no relógio" / "timer de 10 minutos no relógio" | ✅ Intent oficial do Relógio do Google |
+| Relógio | Abrir alarmes | "abre os alarmes no relógio" | 🔐 Intent + aba Alarmes |
+| Relógio | Cronômetro | "inicia/pausa/zera o cronômetro" | 🔐 Aba Cronômetro + botão por rótulo |
+| Google Keep | Criar nota | "anota no keep comprar leite" | 🔐 Compartilhar texto p/ Keep + voltar salva |
+| Google Keep | Lista de compras | "cria uma lista de compras no keep com leite e ovos" | 🔐 Itens em linhas + caixas de seleção se houver |
+| Google Keep | Buscar/fixar nota | "busca nota compras no keep" / "fixa a nota compras no keep" | 🔐 Pesquisar + digitar (+ abrir + Fixar) |
+| YouTube | Buscar e tocar | "busca gusttavo lima no youtube e toca o primeiro resultado" | 🔐 Deep link de busca + toque no 1º resultado |
+| Qualquer app | Gravar caminho | "grava um caminho chamado teste" → tocar → "para de gravar o caminho" | 🔐 Guarda só rótulos/ids dos toques; "executa o caminho teste" repete |
+
+Limites honestos: se o app mudar o visual ou o botão não tiver nome
+acessível, a tarefa para e avisa (não finge). Caminho gravado é de um
+app só, só cliques (texto digitado não é gravado) e no máximo 40
+toques. Sem acessibilidade, o Nexa abre o app preenchido e diz o
+toque que falta.

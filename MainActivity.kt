@@ -33,6 +33,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
@@ -1018,6 +1019,46 @@ open class MainActivity : AppCompatActivity() {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(10) })
         accessCard.addView(serviceButtonsRow)
+
+        // Autonomia por mapeamento: apps que o Nexa usa sozinho.
+        accessCard.addView(label(
+            "🤖 Autonomia nos seus apps", 17f, COLOR_TEXT, bold = true
+        ).apply { setPadding(0, dp(20), 0, dp(6)) })
+        accessCard.addView(label(
+            "Com a acessibilidade ligada, o Nexa executa tarefas dentro " +
+                "do Google Agenda, do Relógio, do Google Keep e do " +
+                "YouTube tocando nos botões pelo nome — sem depender " +
+                "de IA. Ex.: “cria um evento dentista amanhã às 15 na " +
+                "agenda”, “anota no Keep comprar leite”, “inicia o " +
+                "cronômetro”, “busca Gusttavo Lima no YouTube e toca " +
+                "o primeiro resultado”. Também dá para ensinar: “grava " +
+                "um caminho chamado teste”, toque nos botões do app e " +
+                "diga “para de gravar o caminho”. Para parar uma " +
+                "automação: “cancela a automação” ou o botão abaixo.",
+            13f, COLOR_MUTED
+        ))
+        val automationButtonsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        automationButtonsRow.addView(actionButton("Cancelar automação").apply {
+            setOnClickListener {
+                appAutomation(
+                    NexaAppTask("", NexaAppMaps.CANCEL), "cancelar automação"
+                )
+            }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        automationButtonsRow.addView(actionButton("Parar gravação").apply {
+            setOnClickListener {
+                appAutomation(
+                    NexaAppTask("", NexaAppMaps.RECORD_STOP),
+                    "para de gravar o caminho"
+                )
+            }
+        }, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ).apply { leftMargin = dp(10) })
+        accessCard.addView(automationButtonsRow)
 
         // Palavra de ativação "Nexa" (escuta contínua, desligada por padrão).
         accessCard.addView(label(
@@ -3026,6 +3067,7 @@ open class MainActivity : AppCompatActivity() {
                 is NexaCommand.TvOpenApp -> 2_000L
                 is NexaCommand.OpenApp -> 1_400L
                 is NexaCommand.AskAi -> 15_000L
+                is NexaCommand.AppAutomation -> 25_000L
                 else -> 900L
             }
             mainHandler.postDelayed({
@@ -3647,6 +3689,7 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.TvOpenApp -> 2_000L
             is NexaCommand.OpenApp -> 1_600L
             is NexaCommand.AskAi -> 15_000L
+                is NexaCommand.AppAutomation -> 25_000L
             else -> 900L
         }
         waitStepResult(collector, before, delay, done)
@@ -4611,6 +4654,7 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.UnitConversion -> respond(NexaQuestions.conversionAnswer(command))
             is NexaCommand.GeneralQuestion -> answerGeneralQuestion(command)
             is NexaCommand.AskAi -> askAi(command.prompt, explicit = true, original = raw)
+            is NexaCommand.AppAutomation -> appAutomation(command.task, raw)
             is NexaCommand.WhatTime -> respond(whatTimeText())
             is NexaCommand.WhatDate -> respond(whatDateText())
             is NexaCommand.WhatDay -> respond(whatDayText())
@@ -6395,6 +6439,307 @@ open class MainActivity : AppCompatActivity() {
             } catch (_: ActivityNotFoundException) {
                 respond("Não consegui abrir o YouTube nem o navegador.")
             }
+        }
+    }
+
+    // ---- autonomia por mapeamento de apps (sem IA) -------------------------
+
+    private var automationAiFallbackFor: String? = null
+
+    /**
+     * Executa tarefa mapeada (Agenda/Relógio/Keep/YouTube/caminho
+     * gravado). Caminho oficial (intent) abre o app já no ponto certo e
+     * o motor de acessibilidade faz os toques por rótulo. Sem
+     * acessibilidade, abre preenchido e diz o toque que falta — nunca
+     * finge que salvou. Gemini só entra se o caminho falhar, uma vez,
+     * e só com chave+interruptor ligados.
+     */
+    private fun appAutomation(task: NexaAppTask, original: String) {
+        val service = NexaAccessibilityService.instance()
+        when (task.action) {
+            NexaAppMaps.CANCEL -> {
+                if (service?.cancelAutomation() == true) {
+                    respond("Automação cancelada.")
+                } else {
+                    respond("Não há automação em andamento para cancelar.")
+                }
+                return
+            }
+            NexaAppMaps.RECORD_START -> {
+                val name = task.text.orEmpty()
+                when {
+                    service == null -> respond(
+                        "Para gravar caminho eu preciso da acessibilidade " +
+                            "do Nexa ligada (aba Acessibilidade)."
+                    )
+                    service.isRecordingPath() -> respond(
+                        "Já estou gravando um caminho. Diga “para de " +
+                            "gravar o caminho” para terminar."
+                    )
+                    service.startRecordingPath(name) -> respond(
+                        "Gravando o caminho “$name”. Vá ao aplicativo e " +
+                            "toque nos botões na ordem certa; quando " +
+                            "terminar, diga “para de gravar o caminho” " +
+                            "ou toque em Parar gravação na notificação. " +
+                            "Só os toques são guardados, não o que você digitar."
+                    )
+                    else -> respond(
+                        "Não consegui começar a gravação agora; " +
+                            "termine a automação em andamento primeiro."
+                    )
+                }
+                return
+            }
+            NexaAppMaps.RECORD_STOP -> {
+                val path = service?.stopRecordingPath()
+                when {
+                    service == null -> respond(
+                        "A acessibilidade do Nexa está desligada; " +
+                            "não há gravação para parar."
+                    )
+                    path == null -> respond("Não estou gravando caminho nenhum.")
+                    path.steps.isEmpty() || path.packageName.isBlank() -> respond(
+                        "Gravação encerrada sem nenhum toque válido; " +
+                            "não guardei o caminho “${path.name}”."
+                    )
+                    else -> {
+                        val paths = NexaRecordedPathStore.load(this)
+                            .filter {
+                                CommandParser.normalize(it.name) !=
+                                    CommandParser.normalize(path.name)
+                            } + path
+                        NexaRecordedPathStore.save(this, paths)
+                        respond(
+                            "Caminho “${path.name}” guardado com " +
+                                "${path.steps.size} toques. Diga “executa " +
+                                "o caminho ${path.name}” quando quiser."
+                        )
+                    }
+                }
+                return
+            }
+            NexaAppMaps.RECORD_LIST -> {
+                val paths = NexaRecordedPathStore.load(this)
+                respond(
+                    if (paths.isEmpty()) {
+                        "Nenhum caminho gravado ainda. Diga “grava um " +
+                            "caminho chamado teste” e toque nos botões do app."
+                    } else {
+                        "Caminhos gravados: " +
+                            paths.joinToString(", ") {
+                                "“${it.name}” (${it.steps.size} toques)"
+                            } + "."
+                    }
+                )
+                return
+            }
+            NexaAppMaps.RECORD_DELETE -> {
+                val name = task.text.orEmpty()
+                val paths = NexaRecordedPathStore.load(this)
+                val kept = paths.filter {
+                    CommandParser.normalize(it.name) !=
+                        CommandParser.normalize(name)
+                }
+                if (kept.size == paths.size) {
+                    respond("Não achei o caminho “$name” para apagar.")
+                } else {
+                    NexaRecordedPathStore.save(this, kept)
+                    respond("Caminho “$name” apagado.")
+                }
+                return
+            }
+            NexaAppMaps.RECORD_RUN -> {
+                val name = task.text.orEmpty()
+                val path = NexaRecordedPathStore.find(this, name)
+                if (path == null) {
+                    respond(
+                        "Não achei o caminho “$name”. Diga “lista os " +
+                            "caminhos gravados” para ver os que existem."
+                    )
+                    return
+                }
+                runAutomationPlan(NexaAppMaps.recordedPlan(path), original)
+                return
+            }
+        }
+        val plan = NexaAppMaps.plan(task)
+        if (plan == null) {
+            respond("Ainda não sei fazer isso nesse aplicativo.")
+            return
+        }
+        runAutomationPlan(plan, original, task)
+    }
+
+    private fun runAutomationPlan(
+        plan: NexaAppPlan,
+        original: String,
+        task: NexaAppTask? = null
+    ) {
+        val service = NexaAccessibilityService.instance()
+        // Abertura oficial (intent) antes dos passos de acessibilidade.
+        if (plan.launch != "open_package" && plan.launch != "none") {
+            val launched = launchAutomationIntent(plan, task)
+            if (!launched) {
+                respond(
+                    "Não achei o aplicativo ${plan.appLabel} instalado " +
+                        "neste aparelho para ${plan.title.lowercase()}."
+                )
+                return
+            }
+        }
+        if (plan.steps.isEmpty()) {
+            respond(plan.successText)
+            return
+        }
+        if (service == null) {
+            // Sem acessibilidade: o app já abriu no ponto certo (quando
+            // há intent); diz exatamente o toque que falta.
+            respond(
+                "Abri o ${plan.appLabel} no ponto certo, mas para eu " +
+                    "tocar por você preciso da acessibilidade do Nexa " +
+                    "ligada (aba Acessibilidade). Por enquanto, termine " +
+                    "na tela: ${plan.steps.last().description}."
+            )
+            return
+        }
+        respond("Automatizando: ${plan.title}…", record = false)
+        service.runAppPlan(
+            plan,
+            onProgress = { progress ->
+                respond(progress, speakText = null, record = false)
+            },
+            onResult = { ok, message ->
+                if (ok) {
+                    respond(message)
+                } else {
+                    automationFailed(message, original)
+                }
+            }
+        )
+    }
+
+    /**
+     * Caminho mapeado falhou: fala o motivo e, só se a IA estiver
+     * ligada com chave, pede uma sugestão uma única vez por frase
+     * (sem laço). Sem chave, nada muda: a falha honesta é a resposta.
+     */
+    private fun automationFailed(message: String, original: String) {
+        val canAskAi = NexaAiLogic.shouldCall(
+            enabled = NexaAiStore.isEnabled(this),
+            hasKey = NexaAiStore.hasKey(this),
+            parserUnderstood = false,
+            explicit = false
+        ) && !NexaAiLogic.looksSensitive(original) &&
+            automationAiFallbackFor != original &&
+            !message.startsWith("Automação cancelada")
+        if (!canAskAi) {
+            respond(message)
+            return
+        }
+        automationAiFallbackFor = original
+        respond("$message Vou perguntar pra IA uma alternativa.", record = false)
+        askAi(
+            "O comando \"$original\" falhou no aplicativo: $message " +
+                "Sugira um comando do Nexa alternativo ou explique " +
+                "curto como fazer manualmente.",
+            explicit = false,
+            original = original
+        )
+    }
+
+    /** Intents oficiais de abertura; false = app não instalado/recusou. */
+    private fun launchAutomationIntent(
+        plan: NexaAppPlan,
+        task: NexaAppTask?
+    ): Boolean {
+        val intent = when (plan.launch) {
+            "calendar_insert" -> {
+                val begin = Calendar.getInstance().apply {
+                    add(Calendar.DAY_OF_YEAR, task?.dayOffset ?: 0)
+                    if (task?.hour != null) {
+                        set(Calendar.HOUR_OF_DAY, task.hour)
+                        set(Calendar.MINUTE, task.minute ?: 0)
+                        set(Calendar.SECOND, 0)
+                        if (timeInMillis < System.currentTimeMillis() &&
+                            (task.dayOffset ?: 0) == 0
+                        ) {
+                            add(Calendar.DAY_OF_YEAR, 1)
+                        }
+                    } else {
+                        add(Calendar.HOUR_OF_DAY, 1)
+                        set(Calendar.MINUTE, 0)
+                    }
+                }
+                Intent(Intent.ACTION_INSERT).apply {
+                    data = CalendarContract.Events.CONTENT_URI
+                    setPackage(NexaAppMaps.PKG_CALENDAR)
+                    putExtra(
+                        CalendarContract.Events.TITLE,
+                        task?.text?.takeIf { it.isNotBlank() } ?: "Novo evento"
+                    )
+                    putExtra(
+                        CalendarContract.EXTRA_EVENT_BEGIN_TIME,
+                        begin.timeInMillis
+                    )
+                    putExtra(
+                        CalendarContract.EXTRA_EVENT_END_TIME,
+                        begin.timeInMillis + 60 * 60 * 1000L
+                    )
+                }
+            }
+            "keep_send" -> Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                setPackage(NexaAppMaps.PKG_KEEP)
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    task?.items?.takeIf { it.isNotEmpty() }
+                        ?.joinToString("\n") ?: task?.text.orEmpty()
+                )
+                if (task?.action == NexaAppMaps.CREATE_LIST) {
+                    putExtra(Intent.EXTRA_SUBJECT, "Lista de compras")
+                }
+            }
+            "clock_alarm" -> Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                setPackage(NexaAppMaps.PKG_CLOCK)
+                putExtra(AlarmClock.EXTRA_HOUR, task?.hour ?: 7)
+                putExtra(AlarmClock.EXTRA_MINUTES, task?.minute ?: 0)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                putExtra(AlarmClock.EXTRA_VIBRATE, true)
+            }
+            "clock_timer" -> Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                setPackage(NexaAppMaps.PKG_CLOCK)
+                putExtra(AlarmClock.EXTRA_LENGTH, task?.seconds ?: 60)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            }
+            "clock_show_alarms" -> Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
+                setPackage(NexaAppMaps.PKG_CLOCK)
+            }
+            "youtube_search" -> Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(NexaYoutube.searchUrl(task?.text.orEmpty()))
+            ).apply { setPackage(NexaAppMaps.PKG_YOUTUBE) }
+            else -> return true
+        }
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (e: SecurityException) {
+            // Relógio recusou o modo silencioso: abre preenchido.
+            if (plan.launch in setOf("clock_alarm", "clock_timer")) {
+                try {
+                    intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    startActivity(intent)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
         }
     }
 

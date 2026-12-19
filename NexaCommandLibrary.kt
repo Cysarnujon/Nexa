@@ -438,6 +438,56 @@ object NexaCommandLibrary {
             )
         ),
         NexaLibraryCategory(
+            "Autonomia (apps mapeados)", "🤖",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Google Agenda",
+                    listOf(
+                        lock("Criar evento", "cria um evento dentista amanhã às 15 na agenda", "Abre preenchido e toca em Salvar; acessibilidade ligada"),
+                        lock("Abrir hoje", "abre hoje na google agenda", "Acessibilidade ligada"),
+                        lock("Abrir a semana", "abre a semana na google agenda", "Acessibilidade ligada"),
+                        model("Buscar evento", "busca evento ", "Complete e termine com “na agenda”")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Relógio",
+                    listOf(
+                        ok("Criar alarme no Relógio", "cria alarme para as 7 no relógio", "Intent oficial do Relógio do Google"),
+                        ok("Criar timer no Relógio", "timer de 10 minutos no relógio", "Intent oficial do Relógio do Google"),
+                        lock("Abrir alarmes", "abre os alarmes no relógio", "Acessibilidade ligada para a aba"),
+                        lock("Iniciar cronômetro", "inicia o cronômetro", "Acessibilidade ligada"),
+                        lock("Pausar cronômetro", "pausa o cronômetro", "Acessibilidade ligada"),
+                        lock("Zerar cronômetro", "zera o cronômetro", "Acessibilidade ligada")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Google Keep",
+                    listOf(
+                        lock("Criar nota", "anota no keep comprar leite", "Abre o editor preenchido e volta para salvar"),
+                        lock("Criar lista de compras", "cria uma lista de compras no keep com leite e ovos", "Itens depois do “com”, separados por “e”"),
+                        model("Buscar nota", "busca nota ", "Complete e termine com “no keep”"),
+                        model("Fixar nota", "fixa a nota ", "Complete e termine com “no keep”")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "YouTube (autonomia)",
+                    listOf(
+                        lock("Buscar e tocar o primeiro resultado", "busca gusttavo lima no youtube e toca o primeiro resultado", "Acessibilidade ligada; mais comandos na categoria YouTube")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Ensinar caminho (gravar toques)",
+                    listOf(
+                        lock("Gravar caminho", "grava um caminho chamado teste", "Depois toque nos botões do app na ordem certa"),
+                        lock("Parar gravação", "para de gravar o caminho"),
+                        lock("Executar caminho gravado", "executa o caminho teste"),
+                        lock("Listar caminhos gravados", "lista os caminhos gravados"),
+                        lock("Cancelar automação", "cancela a automação", "Para a tarefa em andamento na hora")
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
             "IA (Gemini)", "🤖",
             listOf(
                 NexaLibrarySubcategory(
