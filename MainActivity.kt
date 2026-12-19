@@ -54,6 +54,8 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Calendar
 import java.util.Locale
 
@@ -157,6 +159,11 @@ open class MainActivity : AppCompatActivity() {
     private var actionsPane: LinearLayout? = null
     private var drawerLibraryButton: Button? = null
     private var drawerActionsButton: Button? = null
+    private var drawerMenuPane: LinearLayout? = null
+    private var drawerHeaderTitle: TextView? = null
+    private var drawerHeaderSubtitle: TextView? = null
+    /** Partes grandes da home recolhidas com o teclado aberto. */
+    private val homeCollapsible = mutableListOf<View>()
     private var memoryContainer: LinearLayout? = null
     private var triggersContainer: LinearLayout? = null
     private var automationsContainer: LinearLayout? = null
@@ -653,6 +660,21 @@ open class MainActivity : AppCompatActivity() {
         )
         drawer.translationX = -drawerWidth.toFloat()
         drawer.visibility = View.GONE
+        // Teclado (IME): com targetSdk novo a janela é edge-to-edge e o
+        // adjustResize sozinho não empurra mais o conteúdo — a barra de
+        // digitar ficava embaixo do teclado. Aplicar o inset do IME como
+        // padding inferior do shell inteiro (home, abas e menu lateral)
+        // faz tudo subir e a barra ficar visível acima do teclado.
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { view, insets ->
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(0, 0, 0, maxOf(ime.bottom, bars.bottom))
+            val keyboardOpen = ime.bottom > 0
+            homeCollapsible.forEach {
+                it.visibility = if (keyboardOpen) View.GONE else View.VISIBLE
+            }
+            insets
+        }
         return frame
     }
 
@@ -737,6 +759,8 @@ open class MainActivity : AppCompatActivity() {
             micButton,
             android.widget.FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER)
         )
+        homeCollapsible.clear()
+        homeCollapsible.add(ring)
         root.addView(
             ring,
             LinearLayout.LayoutParams(dp(204), dp(204)).apply {
@@ -744,10 +768,12 @@ open class MainActivity : AppCompatActivity() {
                 topMargin = dp(18)
             }
         )
-        root.addView(label("Toque para falar", 16f, COLOR_MUTED).apply {
+        val toqueLabel = label("Toque para falar", 16f, COLOR_MUTED).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, 0)
-        })
+        }
+        homeCollapsible.add(toqueLabel)
+        root.addView(toqueLabel)
 
         // Resposta discreta acima da barra de digitar.
         heardView = label("", 14f, COLOR_MUTED).apply {
@@ -3672,18 +3698,24 @@ open class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val headerTexts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        headerTexts.addView(label("📚 Biblioteca de comandos", 20f, COLOR_TEXT, bold = true))
-        headerTexts.addView(label(
-            "${NexaCommandLibrary.totalCommands} comandos • toque para executar",
+        drawerHeaderTitle = label("Mais", 24f, COLOR_TEXT, bold = true)
+        headerTexts.addView(drawerHeaderTitle)
+        drawerHeaderSubtitle = label(
+            "Tudo do Nexa num lugar só",
             12f, COLOR_MUTED
-        ).apply { setPadding(0, dp(2), 0, 0) })
+        ).apply { setPadding(0, dp(2), 0, 0) }
+        headerTexts.addView(drawerHeaderSubtitle)
         header.addView(
             headerTexts,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         header.addView(
-            iconButton("✕", "Fechar biblioteca") { closeDrawer() },
+            iconButton("+", "Adicionar") { showAddSheet() },
             LinearLayout.LayoutParams(dp(42), dp(42))
+        )
+        header.addView(
+            iconButton("✕", "Fechar menu") { closeDrawer() },
+            LinearLayout.LayoutParams(dp(42), dp(42)).apply { leftMargin = dp(8) }
         )
         drawer.addView(header)
 
@@ -3693,19 +3725,34 @@ open class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14), 0, 0)
         }
-        drawerLibraryButton = actionButton("📚 Biblioteca", accent = true).apply {
-            setOnClickListener { showDrawerPane(actions = false) }
+        val menuButton = actionButton("☰ Menu", accent = true).apply {
+            setOnClickListener { showDrawerPane(pane = 0) }
+        }
+        toggleRow.addView(menuButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { rightMargin = dp(8) })
+        drawerLibraryButton = actionButton("📚 Biblioteca").apply {
+            setOnClickListener { showDrawerPane(pane = 1) }
         }
         toggleRow.addView(drawerLibraryButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         drawerActionsButton = actionButton("⚡ Ações").apply {
-            setOnClickListener { showDrawerPane(actions = true) }
+            setOnClickListener { showDrawerPane(pane = 2) }
         }
         toggleRow.addView(drawerActionsButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { leftMargin = dp(8) })
         drawer.addView(toggleRow)
 
+        val menuPane = buildDrawerMenuPane()
+        drawerMenuPane = menuPane
+        drawer.addView(
+            menuPane,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+
         val libraryPane = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
         }
         this.libraryPane = libraryPane
         librarySearchInput = textField("Buscar comando…").apply {
@@ -3759,23 +3806,201 @@ open class MainActivity : AppCompatActivity() {
         return drawer
     }
 
-    private fun showDrawerPane(actions: Boolean) {
-        libraryPane?.visibility = if (actions) View.GONE else View.VISIBLE
-        actionsPane?.visibility = if (actions) View.VISIBLE else View.GONE
+    /** Painéis do menu lateral: 0 menu (cartões), 1 biblioteca, 2 ações. */
+    private fun showDrawerPane(pane: Int) {
+        drawerMenuPane?.visibility = if (pane == 0) View.VISIBLE else View.GONE
+        libraryPane?.visibility = if (pane == 1) View.VISIBLE else View.GONE
+        actionsPane?.visibility = if (pane == 2) View.VISIBLE else View.GONE
+        drawerHeaderTitle?.text = when (pane) {
+            1 -> "📚 Biblioteca"
+            2 -> "⚡ Ações"
+            else -> "Mais"
+        }
+        drawerHeaderSubtitle?.text = when (pane) {
+            1 -> "${NexaCommandLibrary.totalCommands} comandos • toque para executar"
+            2 -> "Ações montadas por você, com blocos"
+            else -> "Tudo do Nexa num lugar só"
+        }
         drawerLibraryButton?.apply {
-            background = roundedBg(if (actions) COLOR_SURFACE_ALT else COLOR_ACCENT, 12)
-            setTextColor(if (actions) COLOR_TEXT else Color.parseColor("#06251F"))
+            background = roundedBg(if (pane == 1) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
+            setTextColor(if (pane == 1) Color.parseColor("#06251F") else COLOR_TEXT)
         }
         drawerActionsButton?.apply {
-            background = roundedBg(if (actions) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (actions) Color.parseColor("#06251F") else COLOR_TEXT)
+            background = roundedBg(if (pane == 2) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
+            setTextColor(if (pane == 2) Color.parseColor("#06251F") else COLOR_TEXT)
         }
-        if (actions) renderCustomActions()
+        if (pane == 2) renderCustomActions()
+    }
+
+    /** Cartão grande arredondado estilo Alexa: ícone + nome, 2 por linha. */
+    private fun drawerCard(icon: String, name: String, onClick: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(18).toFloat()
+                setColor(COLOR_SURFACE)
+                setStroke(dp(1), COLOR_SURFACE_ALT)
+            }
+            setPadding(dp(14), dp(16), dp(10), dp(16))
+            contentDescription = name
+            isClickable = true
+            setOnClickListener { onClick() }
+            addView(label(icon, 20f, COLOR_ACCENT))
+            addView(label(name, 14f, COLOR_TEXT, bold = true).apply {
+                setPadding(dp(10), 0, 0, 0)
+            })
+        }
+
+    private fun drawerGoTab(index: Int) {
+        closeDrawer()
+        selectTab(index)
+    }
+
+    private fun drawerGoLibrary(query: String) {
+        showDrawerPane(pane = 1)
+        librarySearchInput?.setText(query)
+        renderLibrary(query)
+    }
+
+    /**
+     * Menu lateral estilo Alexa: grade de cartões 2 colunas pras áreas
+     * reais do Nexa, favoritos e lista simples embaixo. Nada falso:
+     * cada cartão leva a uma aba, painel ou busca da biblioteca.
+     */
+    private fun buildDrawerMenuPane(): LinearLayout {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(14), 0, dp(8))
+        }
+
+        val cards = listOf<Triple<String, String, () -> Unit>>(
+            Triple("🎵", "Música e mais") { drawerGoLibrary("música") },
+            Triple("💬", "Comunicação") { drawerGoLibrary("mensagem") },
+            Triple("📝", "Listas e notas") { drawerGoTab(5) },
+            Triple("🔔", "Lembretes") { drawerGoTab(4) },
+            Triple("🔁", "Rotinas") { drawerGoTab(4) },
+            Triple("⏰", "Alarmes e timers") { drawerGoLibrary("alarme") },
+            Triple("📅", "Calendário") { drawerGoLibrary("data") },
+            Triple("📚", "Biblioteca") { showDrawerPane(pane = 1) },
+            Triple("📺", "Dispositivos / TV") { drawerGoTab(1) },
+            Triple("⚡", "Ações") { showDrawerPane(pane = 2) },
+            Triple("🧠", "Memória") { drawerGoTab(5) },
+            Triple("🤖", "IA (Gemini)") { drawerGoTab(2) }
+        )
+        cards.chunked(2).forEach { rowCards ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            rowCards.forEachIndexed { i, (icon, name, action) ->
+                row.addView(
+                    drawerCard(icon, name, action),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        .apply { if (i == 0) rightMargin = dp(8) }
+                )
+            }
+            if (rowCards.size == 1) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            content.addView(row)
+        }
+
+        // Favoritos: comandos rápidos, um toque executa.
+        content.addView(label("⭐ Favoritos", 16f, COLOR_TEXT, bold = true).apply {
+            setPadding(0, dp(20), 0, dp(8))
+        })
+        val favorites = listOf("liga a TV", "toca música", "modo cinema", "que horas são")
+        val favScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val favRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        favorites.forEach { phrase ->
+            favRow.addView(
+                chip(phrase) {
+                    closeDrawer()
+                    selectTab(0)
+                    executeCommand(phrase)
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(8) }
+            )
+        }
+        favScroll.addView(favRow)
+        content.addView(favScroll)
+
+        // Lista simples embaixo, como na Alexa.
+        val listItems = listOf<Triple<String, String, () -> Unit>>(
+            Triple("⚙️", "Configurações") { drawerGoTab(2) },
+            Triple("🕘", "Histórico / Bate-papos") { drawerGoTab(3) },
+            Triple("🔒", "Privacidade / Memória") { drawerGoTab(5) }
+        )
+        listItems.forEach { (icon, name, action) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(16), dp(4), dp(4))
+                contentDescription = name
+                isClickable = true
+                setOnClickListener { action() }
+            }
+            item.addView(label(icon, 18f, COLOR_MUTED))
+            item.addView(label(name, 16f, COLOR_TEXT).apply {
+                setPadding(dp(14), 0, 0, 0)
+            })
+            content.addView(item)
+        }
+
+        val scroll = ScrollView(this).apply { addView(content) }
+        root.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        )
+        return root
+    }
+
+    /** Folha "Adicionar" do botão +, estilo Alexa. */
+    private fun showAddSheet() {
+        val items = arrayOf(
+            "🔁  Rotina", "🔔  Lembrete / agendamento", "⏰  Alarme",
+            "⚡  Ação personalizada", "📺  Dispositivo / TV", "📝  Lista / nota"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Adicionar")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> { drawerGoTab(4); startRoutineEditor(null) }
+                    1 -> drawerGoTab(4)
+                    2 -> fillTypedBar("alarme para ")
+                    3 -> { showDrawerPane(pane = 2); startActionEditor(null) }
+                    4 -> drawerGoTab(1)
+                    5 -> fillTypedBar("lembra que ")
+                }
+            }
+            .show()
+    }
+
+    /** Preenche a barra de digitar da home e abre o teclado nela. */
+    private fun fillTypedBar(text: String) {
+        closeDrawer()
+        selectTab(0)
+        typedInput.setText(text)
+        typedInput.setSelection(text.length)
+        typedInput.requestFocus()
+        val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        imm?.showSoftInput(typedInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
     }
 
     private fun openDrawer() {
         val drawer = drawerPanel ?: return
         drawerOpen = true
+        showDrawerPane(pane = 0)
         drawerScrim?.visibility = View.VISIBLE
         drawer.visibility = View.VISIBLE
         drawer.animate().translationX(0f).setDuration(220).start()
