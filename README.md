@@ -179,7 +179,8 @@ Arquivos na raiz do repositório:
 | Arquivo | O que é |
 | --- | --- |
 | `MainActivity.kt` | Tela completa + motor compartilhado: voz, executor de comandos, TV |
-| `NexaUi.kt` | Helpers visuais compartilhados: cores, botões, campos, cards e chips |
+| `NexaUi.kt` | Tema e componentes visuais compartilhados: cores, botões, cards, chips e navegação |
+| `NexaHomeUi.kt` | Construcción da home: microfone, resposta, campo de comando e atalhos |
 | `NexaStripActivity.kt` | Faixa inferior que flutua sobre o app atual ao acordar externo |
 | `CommandParser.kt` | Interpreta a frase em pt-BR e vira um comando |
 | `NexaCommandLibrary.kt` | Catálogo da biblioteca de comandos (menu lateral) |

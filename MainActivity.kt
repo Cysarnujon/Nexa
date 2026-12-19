@@ -25,7 +25,6 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -45,7 +44,6 @@ import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
-import android.view.inputmethod.EditorInfo
 import android.app.AlertDialog
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -489,37 +487,16 @@ open class MainActivity : AppCompatActivity() {
             setBackgroundColor(COLOR_BG)
         }
 
-        // ---- topo: menu lateral, título, engrenagem e sino ----------------
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(6))
-        }
-        topBar.addView(
-            iconButton("☰", "Abrir biblioteca de comandos") { openDrawer() },
-            LinearLayout.LayoutParams(dp(46), dp(46))
+        shell.addView(
+            NexaUi.topBar(
+                context = this,
+                title = "〰 Nexa",
+                subtitle = "Seu assistente pessoal — toque e fale",
+                onMenu = { openDrawer() },
+                onSettings = { selectTab(2) },
+                onNotifications = { executeCommand("lê as notificações") }
+            )
         )
-        val titleColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, 0, 0)
-        }
-        titleColumn.addView(label("〰 Nexa", 30f, COLOR_ACCENT, bold = true))
-        titleColumn.addView(
-            label("Seu assistente pessoal — toque e fale", 13f, COLOR_MUTED)
-        )
-        topBar.addView(
-            titleColumn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        topBar.addView(
-            iconButton("⚙", "Acessibilidade e notificações") { selectTab(2) },
-            LinearLayout.LayoutParams(dp(46), dp(46))
-        )
-        topBar.addView(
-            iconButton("🔔", "Ler notificações") { executeCommand("lê as notificações") },
-            LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(8) }
-        )
-        shell.addView(topBar)
 
         // ---- páginas das abas ----------------------------------------------
         val pages = android.widget.FrameLayout(this)
@@ -538,36 +515,20 @@ open class MainActivity : AppCompatActivity() {
             )
         )
 
-        // ---- barra de navegação inferior ------------------------------------
-        val bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(COLOR_SURFACE)
-            setPadding(dp(8), dp(6), dp(8), dp(10))
-        }
-        val tabs = listOf(
-            "⌂" to "Início",
-            "📺" to "TV",
-            "♿" to "Acessibilidade",
-            "🕘" to "Histórico",
-            "🔁" to "Rotinas",
-            "🧠" to "Memória"
+        val bottomBar = NexaUi.bottomNavigation(
+            context = this,
+            tabs = listOf(
+                "⌂" to "Início",
+                "📺" to "TV",
+                "♿" to "Acessibilidade",
+                "🕘" to "Histórico",
+                "🔁" to "Rotinas",
+                "🧠" to "Memória"
+            ),
+            onSelect = { selectTab(it) }
         )
-        tabs.forEachIndexed { index, (icon, name) ->
-            val button = TextView(this).apply {
-                text = "$icon\n$name"
-                textSize = 12f
-                gravity = Gravity.CENTER
-                contentDescription = "Aba $name"
-                setPadding(0, dp(6), 0, dp(4))
-                setOnClickListener { selectTab(index) }
-            }
-            tabButtons.add(button)
-            bottomBar.addView(
-                button,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-        }
-        shell.addView(bottomBar)
+        tabButtons.addAll(bottomBar.buttons)
+        shell.addView(bottomBar.view)
         selectTab(0)
 
         // ---- menu lateral (drawer feito à mão, sem dependência nova) -------
@@ -632,16 +593,7 @@ open class MainActivity : AppCompatActivity() {
             page.visibility = if (i == index) View.VISIBLE else View.GONE
         }
         tabButtons.forEachIndexed { i, button ->
-            button.setTextColor(if (i == index) COLOR_ACCENT else COLOR_MUTED)
-            button.background = if (i == index) {
-                GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(14).toFloat()
-                    setColor(COLOR_SURFACE_ALT)
-                }
-            } else {
-                null
-            }
+            NexaUi.styleTabButton(this, button, i == index)
         }
         if (index == 2) {
             renderServiceStatus()
@@ -674,154 +626,19 @@ open class MainActivity : AppCompatActivity() {
     // ---- aba Início (home limpa) --------------------------------------------
 
     private fun buildHomePage(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(10), dp(20), dp(14))
-        }
-
-        // Botão grande circular com anel, como nos mockups.
-        val ring = android.widget.FrameLayout(this).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.TRANSPARENT)
-                setStroke(dp(2), COLOR_ACCENT_DARK)
-            }
-        }
-        micButton = Button(this).apply {
-            text = "🎤\nFALAR"
-            textSize = 24f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#06251F"))
-            setTypeface(typeface, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(COLOR_ACCENT)
-            }
-            contentDescription = "Falar com o Nexa"
-            setOnClickListener {
-                if (listening) stopListening() else startListening()
-            }
-        }
-        ring.addView(
-            micButton,
-            android.widget.FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER)
+        val views = NexaHomeUi.build(
+            context = this,
+            onMicClick = { if (listening) stopListening() else startListening() },
+            onSubmit = { submitTyped() },
+            onShortcut = { executeCommand(it) }
         )
+        micButton = views.micButton
+        heardView = views.heardView
+        responseView = views.responseView
+        typedInput = views.typedInput
         homeCollapsible.clear()
-        homeCollapsible.add(ring)
-        root.addView(
-            ring,
-            LinearLayout.LayoutParams(dp(204), dp(204)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(18)
-            }
-        )
-        val toqueLabel = label("Toque para falar", 16f, COLOR_MUTED).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
-        }
-        homeCollapsible.add(toqueLabel)
-        root.addView(toqueLabel)
-
-        // Resposta discreta acima da barra de digitar.
-        heardView = label("", 14f, COLOR_MUTED).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(16), dp(8), 0)
-        }
-        root.addView(heardView)
-        responseView = label("", 18f, COLOR_TEXT, bold = true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(4), dp(8), dp(10))
-        }
-        root.addView(responseView)
-
-        val spacer = View(this)
-        root.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
-
-        // Barra de digitar estilo chat: campo + microfone + enviar.
-        val typedRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(28).toFloat()
-                setColor(COLOR_SURFACE)
-                setStroke(dp(1), COLOR_SURFACE_ALT)
-            }
-            setPadding(dp(16), dp(4), dp(6), dp(4))
-        }
-        typedInput = EditText(this).apply {
-            hint = "Ou digite um comando…"
-            setHintTextColor(COLOR_MUTED)
-            setTextColor(COLOR_TEXT)
-            textSize = 16f
-            background = null
-            isSingleLine = true
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEND) {
-                    submitTyped()
-                    true
-                } else {
-                    false
-                }
-            }
-        }
-        typedRow.addView(
-            typedInput,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        typedRow.addView(
-            iconButton("🎤", "Falar") {
-                if (listening) stopListening() else startListening()
-            }.apply { background = null },
-            LinearLayout.LayoutParams(dp(44), dp(44))
-        )
-        val sendButton = TextView(this).apply {
-            text = "➤"
-            textSize = 19f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#06251F"))
-            contentDescription = "Enviar comando"
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(COLOR_ACCENT)
-            }
-            setOnClickListener { submitTyped() }
-        }
-        typedRow.addView(sendButton, LinearLayout.LayoutParams(dp(46), dp(46)))
-        root.addView(
-            typedRow,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        // Atalhos de comando abaixo da barra, acima da navegação inferior.
-        val shortcuts = listOf(
-            "liga a TV", "aumenta o volume", "abre a Netflix na TV",
-            "alarme para 7h", "liga a lanterna", "que horas são"
-        )
-        val chipScroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(12), 0, dp(2))
-        }
-        val chipRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        shortcuts.forEach { phrase ->
-            chipRow.addView(
-                chip(phrase) { executeCommand(phrase) },
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { rightMargin = dp(8) }
-            )
-        }
-        chipScroll.addView(chipRow)
-        root.addView(chipScroll)
-        return root
+        homeCollapsible.addAll(views.collapsible)
+        return views.root
     }
 
     // ---- aba TV --------------------------------------------------------------
@@ -1128,7 +945,7 @@ open class MainActivity : AppCompatActivity() {
                     if (selected) COLOR_ACCENT else COLOR_SURFACE_ALT, 12
                 )
                 button.setTextColor(
-                    if (selected) Color.parseColor("#06251F") else COLOR_TEXT
+                    if (selected) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT
                 )
             }
         }
@@ -2611,7 +2428,7 @@ open class MainActivity : AppCompatActivity() {
     private fun renderScheduleDayChips() {
         for ((day, chipView) in scheduleDayChips) {
             val selected = day in scheduleSelectedDays
-            chipView.setTextColor(if (selected) Color.parseColor("#06251F") else COLOR_TEXT)
+            chipView.setTextColor(if (selected) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT)
             chipView.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(18).toFloat()
@@ -4687,11 +4504,11 @@ open class MainActivity : AppCompatActivity() {
         }
         drawerLibraryButton?.apply {
             background = roundedBg(if (pane == 1) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (pane == 1) Color.parseColor("#06251F") else COLOR_TEXT)
+            setTextColor(if (pane == 1) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT)
         }
         drawerActionsButton?.apply {
             background = roundedBg(if (pane == 2) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (pane == 2) Color.parseColor("#06251F") else COLOR_TEXT)
+            setTextColor(if (pane == 2) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT)
         }
         if (pane == 2) renderCustomActions()
     }
