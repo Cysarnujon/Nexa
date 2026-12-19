@@ -10,26 +10,56 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
+internal data class NexaNavigationBar(
+    val view: LinearLayout,
+    val buttons: List<TextView>
+)
+
 internal object NexaUi {
 
     val COLOR_BG = Color.parseColor("#0B1220")
-    val COLOR_SURFACE = Color.parseColor("#16233C")
-    val COLOR_SURFACE_ALT = Color.parseColor("#1E3050")
+    val COLOR_SURFACE = Color.parseColor("#131F33")
+    val COLOR_SURFACE_ALT = Color.parseColor("#1B2A41")
     val COLOR_ACCENT = Color.parseColor("#2DD4BF")
     val COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
-    val COLOR_TEXT = Color.parseColor("#E8EEF7")
-    val COLOR_MUTED = Color.parseColor("#9AA8BE")
+    val COLOR_TEXT = Color.parseColor("#F1F5F9")
+    val COLOR_MUTED = Color.parseColor("#94A3B8")
     val COLOR_DANGER = Color.parseColor("#F87171")
     val COLOR_LISTENING = Color.parseColor("#F59E0B")
+    val COLOR_ON_ACCENT = Color.parseColor("#06251F")
+    val COLOR_BORDER = Color.parseColor("#263754")
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
 
-    fun roundedBg(context: Context, color: Int, radiusDp: Int): GradientDrawable =
+    fun roundedBg(
+        context: Context,
+        color: Int,
+        radiusDp: Int,
+        strokeColor: Int? = null,
+        strokeDp: Int = 0
+    ): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(context, radiusDp).toFloat()
             setColor(color)
+            if (strokeColor != null && strokeDp > 0) {
+                setStroke(dp(context, strokeDp), strokeColor)
+            }
+        }
+
+    fun ovalBg(
+        context: Context,
+        color: Int,
+        strokeColor: Int? = null,
+        strokeDp: Int = 0
+    ): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+            if (strokeColor != null && strokeDp > 0) {
+                setStroke(dp(context, strokeDp), strokeColor)
+            }
         }
 
     fun label(
@@ -56,13 +86,16 @@ internal object NexaUi {
             this.text = text
             isAllCaps = false
             textSize = 15f
-            setTextColor(if (accent) Color.parseColor("#06251F") else COLOR_TEXT)
+            setTextColor(if (accent) COLOR_ON_ACCENT else COLOR_TEXT)
             background = roundedBg(
                 context,
                 if (accent) COLOR_ACCENT else COLOR_SURFACE_ALT,
-                12
+                16,
+                if (accent) null else COLOR_BORDER,
+                1
             )
-            setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
+            setMinHeight(dp(context, 48))
+            setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
         }
 
     fun textField(context: Context, hint: String): EditText =
@@ -71,25 +104,21 @@ internal object NexaUi {
             setHintTextColor(COLOR_MUTED)
             setTextColor(COLOR_TEXT)
             textSize = 16f
-            background = roundedBg(context, COLOR_SURFACE, 12)
-            setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
+            background = roundedBg(context, COLOR_SURFACE, 16, COLOR_BORDER, 1)
+            setMinHeight(dp(context, 52))
+            setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
             isSingleLine = true
         }
 
     fun card(context: Context): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(context, 20).toFloat()
-            setColor(COLOR_SURFACE)
-            setStroke(dp(context, 1), COLOR_SURFACE_ALT)
-        }
-        setPadding(dp(context, 18), dp(context, 16), dp(context, 18), dp(context, 16))
+        background = roundedBg(context, COLOR_SURFACE, 24, COLOR_BORDER, 1)
+        setPadding(dp(context, 20), dp(context, 18), dp(context, 20), dp(context, 18))
     }
 
     fun cardTitle(context: Context, icon: String, text: String): TextView =
-        label(context, "$icon  $text", 18f, COLOR_TEXT, bold = true).apply {
-            setPadding(0, 0, 0, dp(context, 10))
+        label(context, "$icon  $text", 19f, COLOR_TEXT, bold = true).apply {
+            setPadding(0, 0, 0, dp(context, 12))
         }
 
     fun iconButton(
@@ -100,11 +129,11 @@ internal object NexaUi {
     ): TextView =
         TextView(context).apply {
             text = symbol
-            textSize = 21f
+            textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(COLOR_TEXT)
             contentDescription = description
-            background = roundedBg(context, COLOR_SURFACE, 14)
+            background = roundedBg(context, COLOR_SURFACE, 16, COLOR_BORDER, 1)
             setOnClickListener { onClick() }
         }
 
@@ -114,13 +143,106 @@ internal object NexaUi {
             textSize = 13f
             setTextColor(COLOR_TEXT)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(context, 18).toFloat()
-                setColor(COLOR_SURFACE)
-                setStroke(dp(context, 1), COLOR_SURFACE_ALT)
-            }
-            setPadding(dp(context, 14), dp(context, 8), dp(context, 14), dp(context, 8))
+            background = roundedBg(context, COLOR_SURFACE, 20, COLOR_BORDER, 1)
+            setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
             setOnClickListener { onClick() }
         }
+
+    fun micButton(
+        context: Context,
+        text: String,
+        description: String,
+        textSize: Float = 22f,
+        bold: Boolean = false,
+        onClick: () -> Unit
+    ): Button =
+        Button(context).apply {
+            this.text = text
+            this.textSize = textSize
+            isAllCaps = false
+            setTextColor(COLOR_ON_ACCENT)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+            contentDescription = description
+            setPadding(0, 0, 0, 0)
+            background = ovalBg(context, COLOR_ACCENT)
+            setOnClickListener { onClick() }
+        }
+
+    fun styleTabButton(context: Context, button: TextView, selected: Boolean) {
+        button.setTextColor(if (selected) COLOR_ACCENT else COLOR_MUTED)
+        button.background = if (selected) {
+            roundedBg(context, COLOR_SURFACE_ALT, 16, COLOR_BORDER, 1)
+        } else {
+            null
+        }
+    }
+
+    fun topBar(
+        context: Context,
+        title: String,
+        subtitle: String,
+        onMenu: () -> Unit,
+        onSettings: () -> Unit,
+        onNotifications: () -> Unit
+    ): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(context, 16), dp(context, 18), dp(context, 16), dp(context, 6))
+            addView(
+                iconButton(context, "☰", "Abrir biblioteca de comandos", onMenu),
+                LinearLayout.LayoutParams(dp(context, 46), dp(context, 46))
+            )
+            val titleColumn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(context, 14), 0, 0, 0)
+                addView(label(context, title, 30f, COLOR_ACCENT, bold = true))
+                addView(label(context, subtitle, 13f, COLOR_MUTED))
+            }
+            addView(
+                titleColumn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                iconButton(context, "⚙", "Acessibilidade e notificações", onSettings),
+                LinearLayout.LayoutParams(dp(context, 46), dp(context, 46))
+            )
+            addView(
+                iconButton(context, "🔔", "Ler notificações", onNotifications),
+                LinearLayout.LayoutParams(dp(context, 46), dp(context, 46)).apply {
+                    leftMargin = dp(context, 8)
+                }
+            )
+        }
+
+    fun bottomNavigation(
+        context: Context,
+        tabs: List<Pair<String, String>>,
+        onSelect: (Int) -> Unit
+    ): NexaNavigationBar {
+        val buttons = mutableListOf<TextView>()
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(COLOR_SURFACE)
+            setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 10))
+        }
+        tabs.forEachIndexed { index, (icon, name) ->
+            val button = TextView(context).apply {
+                text = "$icon\n$name"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                contentDescription = "Aba $name"
+                setPadding(0, dp(context, 8), 0, dp(context, 6))
+                minimumHeight = dp(context, 64)
+                setOnClickListener { onSelect(index) }
+                styleTabButton(context, this, false)
+            }
+            buttons += button
+            bar.addView(
+                button,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        return NexaNavigationBar(bar, buttons)
+    }
 }

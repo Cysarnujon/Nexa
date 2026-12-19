@@ -127,36 +127,31 @@ class NexaStripActivity : MainActivity() {
         stripRoot = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(24).toFloat()
-                setColor(NexaUi.COLOR_SURFACE)
-                setStroke(dp(1), NexaUi.COLOR_SURFACE_ALT)
-            }
+            background = NexaUi.roundedBg(
+                this,
+                NexaUi.COLOR_SURFACE,
+                24,
+                NexaUi.COLOR_BORDER,
+                1
+            )
             elevation = dp(10).toFloat()
             setPadding(dp(14), dp(12), dp(10), dp(12))
             minimumHeight = dp(76)
         }
 
         // Microfone circular; pulsa enquanto ouve, toca para tentar de novo.
-        micButton = Button(this).apply {
-            text = "🎤"
-            textSize = 22f
-            isAllCaps = false
-            contentDescription = "Microfone do Nexa"
-            setPadding(0, 0, 0, 0)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(NexaUi.COLOR_ACCENT)
-            }
-            setOnClickListener {
+        micButton = NexaUi.micButton(
+            context = this,
+            text = "🎤",
+            description = "Microfone do Nexa",
+            onClick = {
                 if (listening) {
                     stopListening()
                 } else {
                     retryListening()
                 }
             }
-        }
+        )
         micReady = true
         stripRoot.addView(
             micButton,

@@ -82,6 +82,7 @@ jobs:
 
           cp MainActivity.kt app/src/main/java/com/nexus/nexa/MainActivity.kt
           cp NexaUi.kt app/src/main/java/com/nexus/nexa/NexaUi.kt
+          cp NexaHomeUi.kt app/src/main/java/com/nexus/nexa/NexaHomeUi.kt
           cp NexaStripActivity.kt app/src/main/java/com/nexus/nexa/NexaStripActivity.kt
           cp CommandParser.kt app/src/main/java/com/nexus/nexa/CommandParser.kt
           cp NexaCommandLibrary.kt app/src/main/java/com/nexus/nexa/NexaCommandLibrary.kt
@@ -194,6 +195,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <color name="nexa_bg">#0B1220</color>
+              <color name="nexa_surface">#131F33</color>
               <color name="nexa_accent">#2DD4BF</color>
           </resources>
           EOF
@@ -268,7 +270,7 @@ jobs:
           <shape xmlns:android="http://schemas.android.com/apk/res/android"
               android:shape="rectangle">
               <corners android:radius="20dp" />
-              <solid android:color="#16233C" />
+              <solid android:color="@color/nexa_surface" />
               <stroke android:width="1dp" android:color="#2DD4BF" />
           </shape>
           EOF
@@ -297,14 +299,14 @@ jobs:
                       android:layout_width="wrap_content"
                       android:layout_height="wrap_content"
                       android:text="Nexa"
-                      android:textColor="#E8EEF7"
+                      android:textColor="#F1F5F9"
                       android:textSize="18sp"
                       android:textStyle="bold" />
                   <TextView
                       android:layout_width="wrap_content"
                       android:layout_height="wrap_content"
                       android:text="Toque e fale"
-                      android:textColor="#9AA8BE"
+                      android:textColor="#94A3B8"
                       android:textSize="13sp" />
               </LinearLayout>
           </LinearLayout>
