@@ -159,6 +159,16 @@ sealed class NexaCommand {
     // caminhos gravados): tarefa conhecida executada por acessibilidade
     // + intents oficiais, sem IA. Ver NexaAppMaps.
     data class AppAutomation(val task: NexaAppTask) : NexaCommand()
+    // Controle de tela/sistema em qualquer app, sem IA (ver
+    // NexaScreenControl): rolar, auto rolagem, tocar por nome/número,
+    // digitar/apagar/selecionar/copiar/colar no campo focado, rotação,
+    // ler a tela só sob pedido e menu de energia. text = rótulo do
+    // botão ou texto a digitar (como falado); number = item da lista.
+    data class ScreenControl(
+        val action: String,
+        val text: String? = null,
+        val number: Int? = null
+    ) : NexaCommand()
     object WhatTime : NexaCommand()
     object WhatDate : NexaCommand()
     object WhatDay : NexaCommand()
@@ -201,6 +211,10 @@ object CommandParser {
         // no keep", "cria evento na agenda" e "alarme no relógio" têm
         // destino explícito e não podem cair nos parsers genéricos.
         parseAppAutomation(text)?.let { return it }
+        // Controle de tela antes de memória/música/celular: "toca em
+        // parar" é botão na tela (não música), "apaga o texto" é campo
+        // (não memória) e "desliga o celular" não é TV nem lanterna.
+        parseScreenControl(text, raw)?.let { return it }
         parseInfo(text)?.let { return it }
         // Perguntas ancoradas no início da frase ("como está o clima",
         // "quanto é 2+2", "converte 10 km..."): não roubam memória/busca/
@@ -1558,6 +1572,227 @@ object CommandParser {
         return null
     }
 
+    // ------------------------------------------- controle de tela/sistema
+
+    /**
+     * Controle de tela em qualquer app, sem IA. Só frases inequívocas:
+     * "mais rápido/devagar" sozinhos continuam sendo a voz do Nexa
+     * (a velocidade da rolagem exige falar da rolagem — ou estar com a
+     * auto rolagem ligada, caso que o executor intercepta antes), e
+     * "toca música"/"toca o primeiro resultado" não são roubados.
+     */
+    private fun parseScreenControl(text: String, raw: String): NexaCommand? {
+        fun screen(action: String, value: String? = null, number: Int? = null) =
+            NexaCommand.ScreenControl(action, value, number)
+        val tokens = text.split(' ')
+        // Frases da TV continuam no parser da TV.
+        if ("tv" in tokens || "televisao" in tokens) return null
+
+        // Auto rolagem primeiro: "rola sozinho" não é "rola pra baixo".
+        if (text in setOf(
+                "para de rolar", "parar de rolar", "para a rolagem",
+                "parar a rolagem", "desliga a auto rolagem",
+                "desliga a autorolagem", "para a auto rolagem",
+                "para a autorolagem"
+            )
+        ) return screen(NexaScreenControl.AUTO_SCROLL_STOP)
+        if (text in setOf(
+                "auto rolagem", "autorolagem", "rola sozinho",
+                "rolar sozinho", "rola automaticamente",
+                "rolagem automatica", "liga a auto rolagem",
+                "liga a autorolagem", "comeca a rolar", "comecar a rolar",
+                "rola sem parar", "rolagem continua"
+            )
+        ) return screen(NexaScreenControl.AUTO_SCROLL_START)
+        if (text in setOf(
+                "rola mais rapido", "rolar mais rapido",
+                "aumenta a velocidade da rolagem",
+                "velocidade da rolagem mais rapido",
+                "auto rolagem mais rapido", "autorolagem mais rapido"
+            )
+        ) return screen(NexaScreenControl.AUTO_SCROLL_FASTER)
+        if (text in setOf(
+                "rola mais devagar", "rolar mais devagar",
+                "diminui a velocidade da rolagem",
+                "velocidade da rolagem mais devagar",
+                "auto rolagem mais devagar", "autorolagem mais devagar"
+            )
+        ) return screen(NexaScreenControl.AUTO_SCROLL_SLOWER)
+
+        // Rolar uma vez / até o fim ou topo.
+        if (text in setOf(
+                "rola ate o fim", "rolar ate o fim", "rola ate embaixo",
+                "rola ate o final", "vai ate o fim da tela",
+                "vai ate o fim", "fim da tela", "final da tela"
+            )
+        ) return screen(NexaScreenControl.SCROLL_END)
+        if (text in setOf(
+                "rola ate o topo", "rolar ate o topo", "rola ate em cima",
+                "rola ate o comeco", "rola ate o inicio",
+                "vai ate o topo", "topo da tela", "comeco da tela"
+            )
+        ) return screen(NexaScreenControl.SCROLL_TOP)
+        if (text in setOf(
+                "rola pra baixo", "rola para baixo", "rolar pra baixo",
+                "rolar para baixo", "rola a tela pra baixo",
+                "rola a tela para baixo", "desce a tela", "descer a tela",
+                "rola pra baixo a tela", "pagina pra baixo"
+            )
+        ) return screen(NexaScreenControl.SCROLL_DOWN)
+        if (text in setOf(
+                "rola pra cima", "rola para cima", "rolar pra cima",
+                "rolar para cima", "rola a tela pra cima",
+                "rola a tela para cima", "sobe a tela", "subir a tela",
+                "rola pra cima a tela", "pagina pra cima"
+            )
+        ) return screen(NexaScreenControl.SCROLL_UP)
+
+        // Ler a tela só sob pedido explícito (nunca por conta própria).
+        if (text in setOf(
+                "le a tela", "ler a tela", "leia a tela", "le a tela pra mim",
+                "le o que esta na tela", "ler o que esta na tela",
+                "o que esta escrito na tela", "le os itens da tela",
+                "le a lista", "ler a lista"
+            )
+        ) return screen(NexaScreenControl.READ_SCREEN)
+
+        // Rotação.
+        if (text in setOf(
+                "trava a rotacao", "travar a rotacao", "bloqueia a rotacao",
+                "bloquear a rotacao", "fixa a orientacao",
+                "trava a orientacao da tela"
+            )
+        ) return screen(NexaScreenControl.ROTATION_LOCK)
+        if (text in setOf(
+                "destrava a rotacao", "destravar a rotacao",
+                "desbloqueia a rotacao", "rotacao automatica",
+                "liga a rotacao automatica", "libera a rotacao"
+            )
+        ) return screen(NexaScreenControl.ROTATION_UNLOCK)
+        if (text in setOf(
+                "gira a tela", "girar a tela", "vira a tela",
+                "virar a tela", "rotaciona a tela"
+            )
+        ) return screen(NexaScreenControl.ROTATE_SCREEN)
+
+        // Energia: desligar/reiniciar pedem confirmação no executor e
+        // abrem o menu de energia (app comum não desliga direto).
+        if (text in setOf(
+                "desliga o celular", "desligar o celular",
+                "desliga o aparelho", "desligar o aparelho",
+                "desliga o telefone", "desligar o telefone"
+            )
+        ) return screen(NexaScreenControl.POWER_OFF)
+        if (text in setOf(
+                "reinicia o celular", "reiniciar o celular",
+                "reinicia o aparelho", "reiniciar o aparelho",
+                "reinicia o telefone", "reiniciar o telefone"
+            )
+        ) return screen(NexaScreenControl.REBOOT)
+        if (text in setOf(
+                "abre o menu de energia", "abrir o menu de energia",
+                "menu de energia", "abre o menu de desligar"
+            )
+        ) return screen(NexaScreenControl.POWER_MENU)
+
+        // Campo focado: selecionar/copiar/colar/apagar.
+        if (text in setOf(
+                "seleciona tudo", "selecionar tudo", "seleciona o texto todo",
+                "seleciona todo o texto"
+            )
+        ) return screen(NexaScreenControl.SELECT_ALL)
+        if (text in setOf(
+                "copia", "copiar", "copia isso", "copia o texto",
+                "copia o texto selecionado", "copiar texto"
+            )
+        ) return screen(NexaScreenControl.COPY)
+        if (text in setOf(
+                "cola", "colar", "cola aqui", "cola o texto", "colar texto"
+            )
+        ) return screen(NexaScreenControl.PASTE)
+        if (text in setOf(
+                "apaga o texto", "apagar o texto", "apaga o campo",
+                "limpa o campo", "limpar o campo", "apaga tudo do campo",
+                "apaga o que eu digitei"
+            )
+        ) return screen(NexaScreenControl.DELETE_TEXT)
+
+        // Digitar no campo focado, preservando o texto como falado.
+        for (verb in listOf("digita", "digitar")) {
+            if (text == verb) return screen(NexaScreenControl.TYPE_TEXT, "")
+            if (text.startsWith("$verb ")) {
+                val spoken = extractSpokenAfterVerb(raw, verb)
+                    ?: text.removePrefix("$verb ").trim()
+                if (spoken.isNotBlank()) {
+                    return screen(NexaScreenControl.TYPE_TEXT, spoken)
+                }
+            }
+        }
+
+        // Tocar item por número numa lista visível. Exige item/opção/
+        // número para não roubar "toca o primeiro resultado" (YouTube).
+        val ordinals = mapOf(
+            "primeiro" to 1, "primeira" to 1, "segundo" to 2,
+            "segunda" to 2, "terceiro" to 3, "terceira" to 3,
+            "quarto" to 4, "quarta" to 4, "quinto" to 5, "quinta" to 5,
+            "sexto" to 6, "sexta" to 6, "setimo" to 7, "setima" to 7,
+            "oitavo" to 8, "oitava" to 8, "nono" to 9, "nona" to 9,
+            "decimo" to 10, "decima" to 10
+        )
+        Regex(
+            """^(?:toca|tocar|escolhe|escolher|abre|abrir|clica|clicar) """ +
+                """(?:no |na |o |a )?(?:item|opcao|numero) (.+)$"""
+        ).matchEntire(text)?.let { match ->
+            val rest = match.groupValues[1].split(' ')
+            val number = ordinals[rest.firstOrNull()]
+                ?: parseNumberAt(rest, 0)?.first
+            if (number != null && number in 1..50) {
+                return screen(NexaScreenControl.TAP_ITEM, number = number)
+            }
+        }
+        Regex(
+            """^(?:toca|tocar|escolhe|escolher|abre|abrir|clica|clicar) """ +
+                """(?:no |na |o |a )?(\w+) (?:item|opcao)$"""
+        ).matchEntire(text)?.let { match ->
+            val number = ordinals[match.groupValues[1]]
+            if (number != null) {
+                return screen(NexaScreenControl.TAP_ITEM, number = number)
+            }
+        }
+
+        // Tocar em botão pelo nome, em qualquer app. "Toca em parar"
+        // acha o Parar do cronômetro; sem o "em/no/na" não casa, para
+        // "toca música" continuar sendo música.
+        Regex(
+            """^(?:toca|tocar|clica|clicar|aperta|apertar|pressiona|pressionar) """ +
+                """(?:em|no|na|nos|nas) (?:o |a |os |as )?(.+)$"""
+        ).matchEntire(text)?.let { match ->
+            val label = match.groupValues[1].trim()
+            if (label.isNotBlank() && label.length <= 60) {
+                return screen(NexaScreenControl.TAP_LABEL, label)
+            }
+        }
+        return null
+    }
+
+    /** Texto depois do verbo no raw, com caixa/pontuação como falado. */
+    private fun extractSpokenAfterVerb(raw: String, verb: String): String? {
+        val lower = raw.lowercase()
+        val variants = when (verb) {
+            "digita" -> listOf("digita", "digite")
+            else -> listOf("digitar")
+        }
+        for (variant in variants) {
+            val idx = lower.indexOf(variant)
+            if (idx >= 0) {
+                val rest = raw.substring(idx + variant.length)
+                    .trim().trimStart(':', '-', '“', '"').trim()
+                if (rest.isNotBlank()) return rest
+            }
+        }
+        return null
+    }
+
     // ------------------------------------------------------- hora/data/ajuda
 
     /**
@@ -1815,6 +2050,7 @@ object CommandParser {
             listOf("wi fi", "wifi", "rede sem fio") to "wifi",
             listOf("bluetooth") to "bluetooth",
             listOf("modo aviao", "aviao") to "airplane",
+            listOf("dados moveis", "dados do celular", "internet movel", "rede movel") to "mobile_data",
             listOf("economia de bateria", "poupanca de bateria") to "battery_saver",
             listOf("ponto de acesso", "roteador", "compartilhar internet", "hotspot") to "hotspot",
             listOf("nfc") to "nfc",

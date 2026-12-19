@@ -447,12 +447,49 @@ mesmo de sempre. E se o Nexa **não** for o padrão, nada quebra:
 bolinha, palavra-chave, segurar volume, widget e tile continuam
 abrindo a mesma faixa.
 
+## Controle de tela e sistema (qualquer app, sem IA)
+
+Com a acessibilidade ligada, o Nexa controla a tela do aplicativo
+aberto por voz, sem depender de IA:
+
+- **Rolar**: "rola pra baixo/cima", "rola até o fim/topo".
+- **Auto rolagem**: "auto rolagem" ou "rola sozinho" rola em
+  intervalos até chegar ao fim (ele avisa e para) ou você dizer
+  "para de rolar". "Rola mais rápido/devagar" ajusta a velocidade;
+  com ela ligada, "mais rápido", "mais devagar" e "para" sozinhos
+  também valem. Há botão de parar na notificação.
+- **Tocar**: "toca em parar" acha o botão pelo nome visível;
+  "toca no item 3" / "escolhe o terceiro item" toca no item pela
+  ordem dos itens visíveis e tocáveis da tela.
+- **Digitar**: "digita bom dia" escreve no campo focado (acrescenta
+  ao que já estiver lá); "apaga o texto", "seleciona tudo", "copia o
+  texto selecionado" e "cola o texto" agem no mesmo campo.
+- **Ler a tela**: só quando você pede ("lê a tela") — ele fala o
+  texto visível, sem guardar nada, e nunca lê por conta própria.
+- **Rotação**: "trava a rotação", "destrava a rotação" e "gira a
+  tela" (precisa da concessão "alterar configurações do sistema",
+  a mesma do brilho; ele abre a tela se faltar).
+- **Conectividade e economia**: "liga o wi-fi/bluetooth/modo
+  avião/dados móveis" e "ativa a economia de bateria" abrem a tela
+  do sistema — o Android não deixa aplicativo comum alternar isso
+  direto, e ele fala isso. "Bloqueia a tela" já funcionava.
+- **Desligar/reiniciar**: "desliga o celular" / "reinicia o celular"
+  pedem confirmação ("sim") e abrem o menu de energia; direto, só
+  sistema/root. "Abre o menu de energia" abre sem confirmar.
+
+Limites honestos: botão sem nome acessível ou fora da vista não é
+achado (ele avisa, não finge); item por número segue a ordem visual
+dos tocáveis, que pode não bater com a sua contagem em telas muito
+cheias; auto rolagem em tela de conteúdo infinito (feed) só para
+quando você mandar; e alguns aplicativos bloqueiam a acessibilidade.
+
 ## Fases futuras
 
 - Mais teclas da TV (direcional, OK, menu) por voz.
-- **Acessibilidade avançada**: tocar em botões de outros apps, ler a
-  tela e executar fluxos ("manda mensagem para…"), fechar aplicativo,
-  atender/recusar chamada.
+- **Acessibilidade avançada**: executar fluxos ("manda mensagem
+  para…"), fechar aplicativo, atender/recusar chamada. (Tocar em
+  botões de outros apps e ler a tela sob pedido já entraram no
+  controle de tela.)
 - **Palavra de ativação** ("ei, Nexa") com escuta de baixo consumo
   de verdade (DSP dedicado) — hoje é o detector local sherpa-onnx.
 - Integração com o Teclado Barra Pro, o app de anotações e o Nexus

@@ -325,6 +325,9 @@ class NexaAccessibilityService : AccessibilityService() {
             serviceInfo?.let { info ->
                 info.flags = info.flags or
                     AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS or
+                    // Enxergar a janela do app de baixo com a faixa aberta
+                    // (controle de tela: rolar/tocar/digitar no app certo).
+                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
                     // Botão flutuante de acessibilidade do sistema:
                     // o clique chega pelo AccessibilityButtonController.
                     AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON
@@ -389,6 +392,7 @@ class NexaAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         clearInstance()
+        stopAutoScroll()
         cancelHold()
         unregisterButtonCallback()
         unregisterTriggerListeners()
@@ -397,6 +401,7 @@ class NexaAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         clearInstance()
+        stopAutoScroll()
         cancelHold()
         unregisterButtonCallback()
         unregisterTriggerListeners()
@@ -867,6 +872,9 @@ class NexaAccessibilityService : AccessibilityService() {
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
             "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
             "split_screen" -> GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN
+            // Menu de energia (desligar/reiniciar): aplicativo comum
+            // não desliga direto; abre o menu e o toque é do Fernando.
+            "power_dialog" -> GLOBAL_ACTION_POWER_DIALOG
             "screenshot" ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     GLOBAL_ACTION_TAKE_SCREENSHOT
@@ -897,6 +905,512 @@ class NexaAccessibilityService : AccessibilityService() {
      */
     fun performDelayed(action: String, delayMs: Long) {
         mainHandler.postDelayed({ perform(action) }, delayMs)
+    }
+
+    // ---------------------------------- controle de tela em qualquer app
+
+    /**
+     * Motor do controle de tela por voz (sem IA): rolar, auto rolagem,
+     * tocar por nome/número, digitar/apagar/selecionar/copiar/colar no
+     * campo focado e ler a tela sob pedido. Lê os rótulos da janela do
+     * app de baixo (nunca a faixa do Nexa) só no momento do comando e
+     * não guarda conteúdo nenhum.
+     */
+    private var autoScrollGeneration = 0
+    private var autoScrollRunning = false
+    private var autoScrollLevel = NexaScreenControl.AUTO_SCROLL_DEFAULT_LEVEL
+    private var autoScrollUnchanged = 0
+    private var autoScrollLastSignature: String? = null
+
+    fun isAutoScrolling(): Boolean = autoScrollRunning
+
+    /** Executa uma ação de tela; [onResult] recebe (ok, mensagem falável). */
+    fun screenControl(
+        command: NexaCommand.ScreenControl,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        try {
+            when (command.action) {
+                NexaScreenControl.SCROLL_DOWN ->
+                    onResult(
+                        scrollOnce(forward = true, fraction = 0.55f),
+                        "Rolando pra baixo."
+                    )
+                NexaScreenControl.SCROLL_UP ->
+                    onResult(
+                        scrollOnce(forward = false, fraction = 0.55f),
+                        "Rolando pra cima."
+                    )
+                NexaScreenControl.SCROLL_END ->
+                    scrollToEdge(forward = true, onResult)
+                NexaScreenControl.SCROLL_TOP ->
+                    scrollToEdge(forward = false, onResult)
+                NexaScreenControl.AUTO_SCROLL_START -> {
+                    if (autoScrollRunning) {
+                        onResult(
+                            true,
+                            "A auto rolagem já está ligada, " +
+                                NexaScreenControl.speedLabel(autoScrollLevel) +
+                                ". Diga “para de rolar” para parar."
+                        )
+                    } else {
+                        startAutoScroll()
+                        onResult(
+                            true,
+                            "Auto rolagem ligada, " +
+                                NexaScreenControl.speedLabel(autoScrollLevel) +
+                                ". Diga “para de rolar”, “rola mais " +
+                                "rápido” ou “rola mais devagar”."
+                        )
+                    }
+                }
+                NexaScreenControl.AUTO_SCROLL_STOP -> {
+                    if (stopAutoScroll()) {
+                        onResult(true, "Parei de rolar.")
+                    } else {
+                        onResult(false, "A auto rolagem não estava ligada.")
+                    }
+                }
+                NexaScreenControl.AUTO_SCROLL_FASTER,
+                NexaScreenControl.AUTO_SCROLL_SLOWER -> {
+                    val delta =
+                        if (command.action == NexaScreenControl.AUTO_SCROLL_FASTER) 1 else -1
+                    val next = NexaScreenControl.clampSpeedLevel(autoScrollLevel + delta)
+                    if (!autoScrollRunning) {
+                        autoScrollLevel = next
+                        onResult(
+                            true,
+                            "Velocidade da auto rolagem ajustada para " +
+                                NexaScreenControl.speedLabel(next) +
+                                ". Diga “auto rolagem” para começar."
+                        )
+                    } else if (next == autoScrollLevel) {
+                        onResult(
+                            true,
+                            "Já está " +
+                                (if (delta > 0) "no mais rápido." else "no mais devagar.")
+                        )
+                    } else {
+                        autoScrollLevel = next
+                        onResult(
+                            true,
+                            "Rolando " + NexaScreenControl.speedLabel(next) + "."
+                        )
+                    }
+                }
+                NexaScreenControl.TAP_LABEL -> {
+                    val label = command.text.orEmpty()
+                    val root = targetRoot()
+                    val clicked = root != null && clickNodeWithLabel(root, listOf(label))
+                    onResult(
+                        clicked,
+                        if (clicked) "Toquei em “$label”."
+                        else "Não achei “$label” visível na tela. " +
+                            "O botão pode estar fora da vista ou sem nome acessível."
+                    )
+                }
+                NexaScreenControl.TAP_ITEM -> {
+                    val number = command.number ?: 0
+                    val clicked = clickVisibleItem(number)
+                    onResult(
+                        clicked,
+                        if (clicked) "Toquei no item $number."
+                        else "Não achei o item $number entre os itens " +
+                            "visíveis e tocáveis desta tela."
+                    )
+                }
+                NexaScreenControl.TYPE_TEXT -> {
+                    val text = command.text.orEmpty()
+                    if (text.isBlank()) {
+                        onResult(false, "Diga “digita” e o texto que eu escrevo no campo focado.")
+                    } else {
+                        val ok = typeIntoFocused(text)
+                        onResult(
+                            ok,
+                            if (ok) "Digitei no campo focado."
+                            else "Não achei um campo de texto focado nesta tela. " +
+                                "Toque no campo primeiro e peça de novo."
+                        )
+                    }
+                }
+                NexaScreenControl.DELETE_TEXT -> {
+                    val ok = editFocused { field ->
+                        val args = Bundle().apply {
+                            putCharSequence(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                                ""
+                            )
+                        }
+                        field.performAction(
+                            AccessibilityNodeInfo.ACTION_SET_TEXT, args
+                        )
+                    }
+                    onResult(
+                        ok,
+                        if (ok) "Apaguei o texto do campo."
+                        else "Não achei um campo de texto focado para apagar."
+                    )
+                }
+                NexaScreenControl.SELECT_ALL -> {
+                    val ok = editFocused { field ->
+                        val length = field.text?.length ?: 0
+                        val args = Bundle().apply {
+                            putInt(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SELECTION_START_INT, 0
+                            )
+                            putInt(
+                                AccessibilityNodeInfo
+                                    .ACTION_ARGUMENT_SELECTION_END_INT, length
+                            )
+                        }
+                        field.performAction(
+                            AccessibilityNodeInfo.ACTION_SET_SELECTION, args
+                        )
+                    }
+                    onResult(
+                        ok,
+                        if (ok) "Selecionei tudo."
+                        else "Não achei um campo focado para selecionar."
+                    )
+                }
+                NexaScreenControl.COPY -> {
+                    val ok = editFocused {
+                        it.performAction(AccessibilityNodeInfo.ACTION_COPY)
+                    }
+                    onResult(
+                        ok,
+                        if (ok) "Copiei o texto selecionado."
+                        else "Não consegui copiar. Selecione o texto primeiro " +
+                            "(“seleciona tudo”) e peça de novo."
+                    )
+                }
+                NexaScreenControl.PASTE -> {
+                    val ok = editFocused {
+                        it.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    }
+                    onResult(
+                        ok,
+                        if (ok) "Colei no campo focado."
+                        else "Não achei um campo focado para colar."
+                    )
+                }
+                NexaScreenControl.READ_SCREEN -> {
+                    val summary = NexaScreenControl.summarizeVisibleText(
+                        visibleTexts()
+                    )
+                    onResult(
+                        summary.isNotBlank(),
+                        if (summary.isNotBlank()) summary
+                        else "Não consegui ler texto visível nesta tela. " +
+                            "O aplicativo pode não expor o conteúdo à acessibilidade."
+                    )
+                }
+                NexaScreenControl.POWER_MENU -> {
+                    val ok = perform("power_dialog")
+                    onResult(
+                        ok,
+                        if (ok) "Abri o menu de energia. Toque em desligar " +
+                            "ou reiniciar — aplicativo comum não faz isso direto."
+                        else "Não consegui abrir o menu de energia neste aparelho."
+                    )
+                }
+                else -> onResult(false, "Ação de tela desconhecida: ${command.action}.")
+            }
+        } catch (e: Exception) {
+            onResult(
+                false,
+                "Não consegui fazer isso na tela (${e.message ?: "erro"})."
+            )
+        }
+    }
+
+    /** Agenda uma ação de tela para depois que a faixa fechar. */
+    fun screenControlDelayed(
+        command: NexaCommand.ScreenControl,
+        delayMs: Long,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        mainHandler.postDelayed({ screenControl(command, onResult) }, delayMs)
+    }
+
+    /**
+     * Raiz da janela do aplicativo de baixo. Com a faixa do Nexa aberta
+     * a janela ativa é a nossa; por isso procura nas janelas interativas
+     * a maior que não seja do Nexa. Sem a flag no config, cai para a
+     * janela ativa (comando dado de dentro do app inteiro).
+     */
+    private fun targetRoot(): AccessibilityNodeInfo? {
+        try {
+            val candidates = windows
+                .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                .mapNotNull { window ->
+                    val root = window.root ?: return@mapNotNull null
+                    if (root.packageName?.toString() == packageName) null
+                    else {
+                        val bounds = Rect()
+                        window.getBoundsInScreen(bounds)
+                        root to (bounds.width().toLong() * bounds.height())
+                    }
+                }
+            candidates.maxByOrNull { it.second }?.let { return it.first }
+        } catch (_: Exception) {
+            // Sem lista de janelas: usa a ativa abaixo.
+        }
+        val active = rootInActiveWindow
+        return if (active?.packageName?.toString() == packageName) null else active
+    }
+
+    /** Rola uma vez: nó rolável maior ou gesto de deslizar. */
+    private fun scrollOnce(forward: Boolean, fraction: Float): Boolean {
+        val root = targetRoot()
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = -1L
+        if (root != null) {
+            collectNodes(root) { node ->
+                if (node.isScrollable && node.isVisibleToUser) {
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    val area = bounds.width().toLong() * bounds.height()
+                    if (area > bestArea) {
+                        best = node
+                        bestArea = area
+                    }
+                }
+            }
+        }
+        val action = if (forward) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        } else {
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        }
+        if (best?.performAction(action) == true) return true
+        // Sem nó rolável que aceite: gesto no meio da tela. O gesto é
+        // assíncrono; quem chama confirma pelo conteúdo (auto rolagem).
+        return try {
+            val metrics = resources.displayMetrics
+            val x = metrics.widthPixels / 2f
+            val height = metrics.heightPixels.toFloat()
+            val center = height * 0.5f
+            val half = height * fraction / 2f
+            val path = Path().apply {
+                if (forward) {
+                    moveTo(x, center + half)
+                    lineTo(x, center - half)
+                } else {
+                    moveTo(x, center - half)
+                    lineTo(x, center + half)
+                }
+            }
+            dispatchGesture(
+                GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0L, 300L))
+                    .build(),
+                null, null
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Rola repetindo até o conteúdo parar de mudar (fim/topo) ou teto. */
+    private fun scrollToEdge(forward: Boolean, onResult: (Boolean, String) -> Unit) {
+        var steps = 0
+        var lastSignature = screenSignature()
+        fun step() {
+            if (steps >= 40) {
+                onResult(
+                    true,
+                    if (forward) "Rolei bastante; se ainda não é o fim, peça de novo."
+                    else "Rolei bastante; se ainda não é o topo, peça de novo."
+                )
+                return
+            }
+            steps++
+            scrollOnce(forward, fraction = 0.75f)
+            mainHandler.postDelayed({
+                val signature = screenSignature()
+                if (signature == lastSignature) {
+                    onResult(
+                        true,
+                        if (forward) "Cheguei ao fim da tela."
+                        else "Cheguei ao topo da tela."
+                    )
+                } else {
+                    lastSignature = signature
+                    step()
+                }
+            }, 450L)
+        }
+        step()
+    }
+
+    private fun startAutoScroll() {
+        autoScrollRunning = true
+        autoScrollUnchanged = 0
+        autoScrollLastSignature = screenSignature()
+        val generation = ++autoScrollGeneration
+        showAutomationNotification(
+            "Auto rolagem ligada — diga “para de rolar”",
+            recording = false
+        )
+        scheduleAutoScroll(generation)
+    }
+
+    fun stopAutoScroll(): Boolean {
+        if (!autoScrollRunning) return false
+        autoScrollRunning = false
+        autoScrollGeneration++
+        if (!autoRunning && recordingName == null) cancelAutomationNotification()
+        return true
+    }
+
+    private fun scheduleAutoScroll(generation: Int) {
+        val (interval, fraction) =
+            NexaScreenControl.AUTO_SCROLL_SPEEDS[
+                NexaScreenControl.clampSpeedLevel(autoScrollLevel)
+            ]
+        mainHandler.postDelayed({
+            if (!autoScrollRunning || generation != autoScrollGeneration) {
+                return@postDelayed
+            }
+            scrollOnce(forward = true, fraction = fraction)
+            // Confere se o conteúdo mudou; duas vezes igual = fim.
+            mainHandler.postDelayed({
+                if (!autoScrollRunning || generation != autoScrollGeneration) {
+                    return@postDelayed
+                }
+                val signature = screenSignature()
+                if (signature == autoScrollLastSignature) {
+                    autoScrollUnchanged++
+                } else {
+                    autoScrollUnchanged = 0
+                    autoScrollLastSignature = signature
+                }
+                if (autoScrollUnchanged >= 2) {
+                    stopAutoScroll()
+                    NexaSpeechOutput.init(this)
+                    NexaSpeechOutput.speak(
+                        "Cheguei ao fim da tela e parei a auto rolagem."
+                    )
+                } else {
+                    scheduleAutoScroll(generation)
+                }
+            }, 420L)
+        }, interval)
+    }
+
+    /** Assinatura barata do conteúdo visível, para detectar fim/topo. */
+    private fun screenSignature(): String {
+        val root = targetRoot() ?: return ""
+        val parts = mutableListOf<String>()
+        collectNodes(root) { node ->
+            if (parts.size < 60 && node.isVisibleToUser) {
+                val label = nodeLabel(node)
+                if (label.isNotBlank()) {
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    parts.add("$label@${bounds.top}")
+                }
+            }
+        }
+        return parts.joinToString("|")
+    }
+
+    private fun visibleTexts(): List<String> {
+        val root = targetRoot() ?: return emptyList()
+        val texts = mutableListOf<Pair<Int, String>>()
+        collectNodes(root) { node ->
+            if (!node.isVisibleToUser) return@collectNodes
+            val text = listOfNotNull(
+                node.text?.toString(),
+                node.contentDescription?.toString()
+            ).joinToString(" ").trim()
+            if (text.isBlank()) return@collectNodes
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            texts.add(bounds.top * 10_000 + bounds.left to text)
+        }
+        return texts.sortedBy { it.first }.map { it.second }
+    }
+
+    /**
+     * Toca no enésimo item visível e tocável, na ordem da tela
+     * (cima para baixo, esquerda para direita), sem contar o próprio
+     * contêiner rolável nem itens repetidos pelo mesmo retângulo.
+     */
+    private fun clickVisibleItem(number: Int): Boolean {
+        val root = targetRoot() ?: return false
+        val items = mutableListOf<Pair<Rect, AccessibilityNodeInfo>>()
+        val seenRects = mutableSetOf<String>()
+        collectNodes(root) { node ->
+            if (!node.isVisibleToUser || !node.isEnabled) return@collectNodes
+            if (node.isScrollable) return@collectNodes
+            val clickable = clickableSelfOrParent(node) ?: return@collectNodes
+            if (clickable.isScrollable) return@collectNodes
+            val bounds = Rect()
+            clickable.getBoundsInScreen(bounds)
+            if (bounds.width() < 24 || bounds.height() < 24) return@collectNodes
+            val key = "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}"
+            if (seenRects.add(key)) items.add(Rect(bounds) to clickable)
+        }
+        val ordered = items.sortedWith(
+            compareBy({ it.first.top / 40 }, { it.first.left }, { it.first.top })
+        )
+        val target = ordered.getOrNull(number - 1)?.second ?: return false
+        return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    private fun focusedEditable(): AccessibilityNodeInfo? {
+        val root = targetRoot() ?: return null
+        var focused: AccessibilityNodeInfo? = null
+        var firstEditable: AccessibilityNodeInfo? = null
+        collectNodes(root) { node ->
+            val editable = node.isEditable ||
+                node.className?.toString()?.endsWith("EditText") == true
+            if (!editable || !node.isVisibleToUser) return@collectNodes
+            if (firstEditable == null) firstEditable = node
+            if (node.isFocused || node.isAccessibilityFocused) focused = node
+        }
+        return focused ?: firstEditable
+    }
+
+    private fun typeIntoFocused(text: String): Boolean {
+        val field = focusedEditable() ?: return false
+        return try {
+            field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val current = field.text?.toString().orEmpty()
+            val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                field.hintText?.toString()
+            } else {
+                null
+            }
+            // Campo com dica aparecendo como texto não conta como conteúdo.
+            val existing = if (current == hint) "" else current
+            val separator =
+                if (existing.isNotEmpty() && !existing.endsWith(" ")) " " else ""
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    existing + separator + text
+                )
+            }
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun editFocused(action: (AccessibilityNodeInfo) -> Boolean): Boolean {
+        val field = focusedEditable() ?: return false
+        return try {
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            action(field)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     // ---------------------------------- autonomia por mapeamento de apps
@@ -1504,15 +2018,33 @@ class NexaAccessibilityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         alternatives: List<String>
     ): Boolean {
+        // Melhor casamento vence: exato antes de começo, começo antes
+        // de conter — "parar" toca no Parar, não em "parar gravação".
         var found: AccessibilityNodeInfo? = null
+        var bestScore = Int.MAX_VALUE
         collectNodes(root) { node ->
-            if (found == null) {
-                val label = nodeLabel(node)
-                if (label.isNotBlank() && alternatives.any { wanted ->
-                        label == wanted || label.contains(wanted)
-                    }
-                ) {
-                    found = clickableSelfOrParent(node)
+            if (!node.isVisibleToUser) return@collectNodes
+            val label = nodeLabel(node)
+            if (label.isBlank()) return@collectNodes
+            var score: Int? = null
+            for (wanted in alternatives) {
+                val candidate = when {
+                    label == wanted -> 0
+                    label.startsWith("$wanted ") -> 1
+                    label.contains(" $wanted ") ||
+                        label.endsWith(" $wanted") -> 2
+                    label.contains(wanted) -> 3
+                    else -> null
+                }
+                if (candidate != null && (score == null || candidate < score)) {
+                    score = candidate
+                }
+            }
+            if (score != null && score < bestScore) {
+                val clickable = clickableSelfOrParent(node)
+                if (clickable != null) {
+                    found = clickable
+                    bestScore = score
                 }
             }
         }
@@ -1649,9 +2181,13 @@ class NexaAutomationCancelReceiver : BroadcastReceiver() {
         val service = NexaAccessibilityService.instance() ?: return
         when (intent.action) {
             ACTION_CANCEL -> {
-                if (service.cancelAutomation()) {
+                val stoppedScroll = service.stopAutoScroll()
+                if (service.cancelAutomation() || stoppedScroll) {
                     NexaSpeechOutput.init(context)
-                    NexaSpeechOutput.speak("Automação cancelada.")
+                    NexaSpeechOutput.speak(
+                        if (stoppedScroll) "Auto rolagem parada."
+                        else "Automação cancelada."
+                    )
                 }
             }
             ACTION_STOP_RECORDING -> {

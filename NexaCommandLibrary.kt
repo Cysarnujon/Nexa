@@ -75,7 +75,8 @@ object NexaCommandLibrary {
                         ok("Modo vibração", "modo vibração"),
                         ok("Modo normal (som)", "tira do silencioso"),
                         blocked("Modo avião", "abre o modo avião", "Abre a tela do sistema"),
-                        blocked("Wi-Fi ligar/desligar", "abre o wi-fi", "Abre as configurações de Wi-Fi"),
+                        blocked("Wi-Fi ligar/desligar", "liga o wi-fi", "Abre as configurações de Wi-Fi; direto o Android não permite"),
+                        blocked("Dados móveis ligar/desligar", "liga os dados móveis", "Abre a tela de dados móveis; direto o Android não permite"),
                         blocked("Bluetooth ligar/desligar", "abre o bluetooth", "Abre as configurações de Bluetooth"),
                         ok("Ligar a lanterna", "liga a lanterna"),
                         ok("Desligar a lanterna", "desliga a lanterna"),
@@ -86,7 +87,7 @@ object NexaCommandLibrary {
                         lock("Bloquear a tela", "bloqueia a tela", "Acessibilidade ligada; Android 9+"),
                         lock("Captura de tela", "tira print", "Acessibilidade ligada; Android 9+"),
                         soon("Gravar a tela", "Exige consentimento do sistema a cada gravação"),
-                        blocked("Reiniciar / desligar o celular", null, "Só sistema/root")
+                        lock("Reiniciar / desligar o celular", "desliga o celular", "Pede confirmação e abre o menu de energia; direto só sistema/root")
                     )
                 ),
                 NexaLibrarySubcategory(
@@ -151,7 +152,7 @@ object NexaCommandLibrary {
                         lock("Tela inicial", "tela inicial", "Acessibilidade ligada"),
                         lock("Painel de notificações", "abre as notificações", "Acessibilidade ligada"),
                         lock("Configurações rápidas", "configurações rápidas", "Acessibilidade ligada"),
-                        soon("Girar tela / bloquear rotação"),
+                        lock("Girar tela / bloquear rotação", "trava a rotação", "Conceder “alterar configurações” uma vez; “gira a tela” e “destrava a rotação” também"),
                         ok("Modo escuro", "ativa o modo escuro", "Abre as configurações de tela"),
                         ok("Modo claro", "ativa o modo claro", "Abre as configurações de tela"),
                         ok("Tamanho da fonte/tela", "abre as configurações de tela"),
@@ -542,6 +543,47 @@ object NexaCommandLibrary {
                                 "volume, widget e tile abrem a mesma faixa " +
                                 "mesmo se outro assistente for o padrão"
                         )
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
+            "Controle de tela", "🖐️",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Rolar em qualquer app",
+                    listOf(
+                        lock("Rolar pra baixo", "rola pra baixo", "Acessibilidade ligada"),
+                        lock("Rolar pra cima", "rola pra cima", "Acessibilidade ligada"),
+                        lock("Rolar até o fim", "rola até o fim", "Repete até o conteúdo parar de mudar"),
+                        lock("Rolar até o topo", "rola até o topo", "Repete até o conteúdo parar de mudar"),
+                        lock("Auto rolagem", "auto rolagem", "Rola sozinho até o fim ou “para de rolar”"),
+                        lock("Parar auto rolagem", "para de rolar"),
+                        lock("Auto rolagem mais rápido", "rola mais rápido", "Com ela ligada, “mais rápido” sozinho também vale"),
+                        lock("Auto rolagem mais devagar", "rola mais devagar", "Com ela ligada, “mais devagar” sozinho também vale")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Tocar e digitar",
+                    listOf(
+                        model("Tocar em botão pelo nome", "toca em ", "Ex.: toca em parar; botão visível com nome acessível"),
+                        model("Tocar item por número", "toca no item ", "Ex.: toca no item 3; ordem dos itens visíveis na tela"),
+                        model("Digitar no campo focado", "digita ", "Ex.: digita bom dia; acrescenta ao campo focado"),
+                        lock("Apagar o texto do campo", "apaga o texto"),
+                        lock("Selecionar tudo", "seleciona tudo"),
+                        lock("Copiar texto selecionado", "copia o texto selecionado"),
+                        lock("Colar no campo focado", "cola o texto")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Tela e sistema",
+                    listOf(
+                        lock("Ler a tela (só sob pedido)", "lê a tela", "Fala o texto visível; nunca lê por conta própria"),
+                        lock("Travar a rotação", "trava a rotação", "Conceder “alterar configurações” uma vez"),
+                        lock("Destravar a rotação", "destrava a rotação"),
+                        lock("Girar a tela", "gira a tela"),
+                        lock("Bloquear a tela", "bloqueia a tela", "Acessibilidade ligada; Android 9+"),
+                        lock("Menu de energia", "abre o menu de energia", "Desligar/reiniciar: o toque final é seu")
                     )
                 )
             )

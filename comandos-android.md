@@ -48,7 +48,7 @@ Legenda:
 | Bloquear tela | ✅ 🔐 | "bloqueia a tela" (acessibilidade ligada; Android 9+) |
 | Captura de tela | ✅ 🔐 | "captura a tela" / "tira print" (acessibilidade ligada; Android 9+) |
 | Gravar tela | 🔐 | Exige consentimento do sistema a cada gravação; fase seguinte |
-| Reiniciar / desligar celular | ⛔ | Só sistema/root |
+| Reiniciar / desligar celular | ⛔ direto / ✅ menu | "desliga/reinicia o celular" pede confirmação e abre o menu de energia; direto só sistema/root |
 
 ## 2. Aplicativos
 
@@ -84,6 +84,7 @@ Legenda:
 | Ativar/desativar NFC | ⛔ direto / ✅ tela | Abre a tela de NFC |
 | Conectar dispositivo Bluetooth | ✅ tela | Abre as configurações de Bluetooth |
 | Ver redes disponíveis | ✅ tela | Na tela de Wi-Fi |
+| Dados móveis ligar/desligar | ⛔ direto / ✅ tela | "liga os dados móveis" abre a tela de dados móveis |
 
 ## 5. Áudio e mídia
 
@@ -102,7 +103,7 @@ Legenda:
 | --- | --- | --- |
 | Voltar / tela inicial (celular) | ✅ 🔐 | "volta" / "tela inicial" (acessibilidade ligada). "Volta na TV" continua TV |
 | Painel de notificações / configurações rápidas | ✅ 🔐 | "abre as notificações" / "configurações rápidas" (acessibilidade ligada) |
-| Girar tela / bloquear rotação | 🔐 | Permissão especial de configurações; fase seguinte |
+| Girar tela / bloquear rotação | ✅ 🔐 | "gira a tela", "trava/destrava a rotação" (concessão "alterar configurações", a mesma do brilho) |
 | Modo escuro / claro | ✅ tela | Abre as configurações de tela (tema do sistema não é alternável por app comum) |
 | Tamanho da fonte/tela | ✅ tela | Nas configurações de tela |
 | Dividir tela | ✅ 🔐 | "divide a tela" (acessibilidade ligada; se o aparelho/app aceitar) |
@@ -330,3 +331,28 @@ Estado na aba Acessibilidade, seção "Assistente padrão do
 Android": ✅ Sim ou ⚪ Não (com o assistente atual, quando o
 sistema informa). Reconhecimento de voz continua sendo o do
 sistema (delegação, sem ASR próprio e sem laço consigo mesmo).
+
+## 21. Controle de tela em qualquer app (sem IA)
+
+Motor no serviço de acessibilidade sobre a janela do aplicativo de
+baixo (a faixa do Nexa não entra na leitura). Lê rótulos só no
+momento do comando e não guarda conteúdo.
+
+| Tarefa | Exemplo | Como faz |
+| --- | --- | --- |
+| Rolar | "rola pra baixo/cima" | 🔐 Nó rolável maior ou gesto de deslizar |
+| Rolar até o fim/topo | "rola até o fim" / "rola até o topo" | 🔐 Repete até o conteúdo parar de mudar (teto de passos) |
+| Auto rolagem | "auto rolagem" / "rola sozinho" | 🔐 Intervalos ajustáveis; para no fim (avisa) ou com "para de rolar"; botão na notificação |
+| Velocidade da auto rolagem | "rola mais rápido/devagar" | 🔐 5 níveis; com ela ligada, "mais rápido/devagar/para" sozinhos também valem (sem ela, são a voz) |
+| Tocar em botão pelo nome | "toca em parar" | 🔐 Botão visível com nome acessível, em qualquer app |
+| Tocar item por número | "toca no item 3" / "escolhe o terceiro item" | 🔐 Ordem visual dos itens visíveis e tocáveis |
+| Digitar no campo focado | "digita bom dia" | 🔐 Acrescenta ao campo focado, texto como falado |
+| Apagar/selecionar/copiar/colar | "apaga o texto", "seleciona tudo", "copia o texto selecionado", "cola o texto" | 🔐 Ações do campo focado |
+| Ler a tela | "lê a tela" | 🔐 Só sob pedido; fala o texto visível resumido, sem guardar |
+| Rotação | "trava/destrava a rotação", "gira a tela" | 🔐 Settings.System; concessão "alterar configurações" |
+| Menu de energia | "abre o menu de energia" | 🔐 Ação global; desligar/reiniciar direto ⛔ sem root |
+
+Limites honestos: botão sem nome acessível/fora da vista não é
+achado e ele avisa; número do item segue a ordem visual dos
+tocáveis; feed infinito só para com "para de rolar"; app que
+bloqueia acessibilidade não é controlado.

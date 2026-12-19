@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.view.KeyEvent
+import android.view.Surface
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -269,6 +270,8 @@ open class MainActivity : AppCompatActivity() {
     private var pendingMusicQuery: String? = null
     private var pendingMusicList = false
     private var pendingWhatsApp: Triple<String, String, String?>? = null
+    // "desliga/reinicia o celular" esperando o "sim" (menu de energia).
+    private var pendingPowerAction: String? = null
     private var lastResponseText: String = "" 
 
     // ========================================================================
@@ -4619,6 +4622,22 @@ open class MainActivity : AppCompatActivity() {
             runCustomAction(action, depth = if (activeExecutions > 0) 1 else 0)
             return
         }
+        // Com a auto rolagem ligada, "mais rápido/devagar/para" são da
+        // rolagem (sem ela, continuam sendo a velocidade da voz).
+        val serviceForScroll = NexaAccessibilityService.instance()
+        if (serviceForScroll?.isAutoScrolling() == true) {
+            val normalized = CommandParser.normalize(raw)
+            val scrollAction = when (normalized) {
+                "mais rapido", "rapido" -> NexaScreenControl.AUTO_SCROLL_FASTER
+                "mais devagar", "devagar" -> NexaScreenControl.AUTO_SCROLL_SLOWER
+                "para", "pare", "parar" -> NexaScreenControl.AUTO_SCROLL_STOP
+                else -> null
+            }
+            if (scrollAction != null) {
+                screenControl(NexaCommand.ScreenControl(scrollAction))
+                return
+            }
+        }
         val parsedCommand = CommandParser.parse(raw)
         updateContext(parsedCommand)
         when (val command = parsedCommand) {
@@ -4697,6 +4716,7 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.GeneralQuestion -> answerGeneralQuestion(command)
             is NexaCommand.AskAi -> askAi(command.prompt, explicit = true, original = raw)
             is NexaCommand.AppAutomation -> appAutomation(command.task, raw)
+            is NexaCommand.ScreenControl -> screenControl(command)
             is NexaCommand.WhatTime -> respond(whatTimeText())
             is NexaCommand.WhatDate -> respond(whatDateText())
             is NexaCommand.WhatDay -> respond(whatDayText())
@@ -5269,6 +5289,19 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmPending(confirmed: Boolean) {
+        // Desligar/reiniciar confirmado: abre o menu de energia (app
+        // comum não desliga direto; o toque final é do Fernando).
+        pendingPowerAction?.let { powerAction ->
+            pendingPowerAction = null
+            if (!confirmed) {
+                respond("Cancelado. Não abri o menu de energia.")
+                return
+            }
+            screenControl(
+                NexaCommand.ScreenControl(NexaScreenControl.POWER_MENU)
+            )
+            return
+        }
         val pending = pendingWhatsApp
         if (pending == null) {
             respond("Não tenho nada esperando confirmação agora.")
@@ -5814,6 +5847,7 @@ open class MainActivity : AppCompatActivity() {
             "wifi" -> Settings.ACTION_WIFI_SETTINGS to "configurações de Wi-Fi"
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS to "configurações de Bluetooth"
             "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS to "modo avião"
+            "mobile_data" -> Settings.ACTION_DATA_ROAMING_SETTINGS to "dados móveis"
             "battery_saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS to "economia de bateria"
             "hotspot" -> Settings.ACTION_WIRELESS_SETTINGS to "rede e ponto de acesso"
             "nfc" -> Settings.ACTION_NFC_SETTINGS to "NFC"
@@ -5833,7 +5867,7 @@ open class MainActivity : AppCompatActivity() {
         try {
             startActivity(Intent(action))
             val note = when (screen) {
-                "wifi", "bluetooth", "airplane", "nfc", "hotspot" ->
+                "wifi", "bluetooth", "airplane", "nfc", "hotspot", "mobile_data" ->
                     " O Android não deixa aplicativo comum ligar e desligar isso direto, então abri a tela para você tocar."
                 else -> ""
             }
@@ -6230,6 +6264,145 @@ open class MainActivity : AppCompatActivity() {
 
     /** Gancho da faixa: fechar-se antes de voltar/capturar a tela. */
     protected open fun finishStripAfterGlobalAction() = Unit
+
+    /**
+     * Controle de tela/sistema sem IA. Rotação mexe em Settings.System
+     * (mesma concessão do brilho); desligar/reiniciar pedem confirmação
+     * e abrem o menu de energia; o resto roda no serviço de
+     * acessibilidade sobre o aplicativo de baixo. Na faixa, ela fecha
+     * antes da ação para o toque/rolagem cair no app certo e a leitura
+     * da tela não ler a própria faixa.
+     */
+    private fun screenControl(command: NexaCommand.ScreenControl) {
+        when (command.action) {
+            NexaScreenControl.POWER_OFF, NexaScreenControl.REBOOT -> {
+                pendingPowerAction = command.action
+                respond(
+                    "Aplicativo comum não " +
+                        (if (command.action == NexaScreenControl.POWER_OFF) {
+                            "desliga"
+                        } else {
+                            "reinicia"
+                        }) +
+                        " o celular direto, sem root. Diga “sim” que eu " +
+                        "abro o menu de energia e você toca em " +
+                        (if (command.action == NexaScreenControl.POWER_OFF) {
+                            "desligar."
+                        } else {
+                            "reiniciar."
+                        })
+                )
+                return
+            }
+            NexaScreenControl.ROTATION_LOCK,
+            NexaScreenControl.ROTATION_UNLOCK,
+            NexaScreenControl.ROTATE_SCREEN -> {
+                rotationControl(command.action)
+                return
+            }
+        }
+        val service = NexaAccessibilityService.instance()
+        if (service == null) {
+            respond(
+                "Para controlar a tela de outro aplicativo eu preciso " +
+                    "do serviço de acessibilidade ligado. Abri a tela " +
+                    "do Android: toque em “Nexa” e ligue. É uma vez só; " +
+                    "eu só leio os rótulos da tela no momento do comando " +
+                    "e não guardo nada."
+            )
+            openAccessibilitySettingsQuietly()
+            return
+        }
+        if (stripMode) {
+            // A faixa sai da frente; o serviço executa e a resposta é
+            // falada pelo TTS compartilhado (sobrevive ao fechamento).
+            service.screenControlDelayed(command, 850L) { _, message ->
+                NexaSpeechOutput.init(this)
+                NexaSpeechOutput.speak(message)
+            }
+            respond(
+                when (command.action) {
+                    NexaScreenControl.AUTO_SCROLL_START -> "Ligando a auto rolagem…"
+                    NexaScreenControl.READ_SCREEN -> "Lendo a tela…"
+                    else -> "Fazendo na tela…"
+                },
+                record = false
+            )
+            mainHandler.postDelayed({ finishStripAfterGlobalAction() }, 300)
+            return
+        }
+        service.screenControl(command) { _, message -> respond(message) }
+    }
+
+    /** Travar/destravar/girar a rotação (Settings.System, como o brilho). */
+    private fun rotationControl(action: String) {
+        if (!Settings.System.canWrite(this)) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: ActivityNotFoundException) {
+                // A resposta abaixo explica mesmo sem a tela abrir.
+            }
+            respond(
+                "Para mexer na rotação, o Android pede a concessão " +
+                    "“alterar configurações do sistema” (a mesma do " +
+                    "brilho). Abri a tela: conceda ao Nexa e peça de novo."
+            )
+            return
+        }
+        try {
+            when (action) {
+                NexaScreenControl.ROTATION_LOCK -> {
+                    @Suppress("DEPRECATION")
+                    val rotation = windowManager.defaultDisplay.rotation
+                    Settings.System.putInt(
+                        contentResolver,
+                        Settings.System.USER_ROTATION, rotation
+                    )
+                    Settings.System.putInt(
+                        contentResolver,
+                        Settings.System.ACCELEROMETER_ROTATION, 0
+                    )
+                    respond("Rotação travada do jeito que a tela está.")
+                }
+                NexaScreenControl.ROTATION_UNLOCK -> {
+                    Settings.System.putInt(
+                        contentResolver,
+                        Settings.System.ACCELEROMETER_ROTATION, 1
+                    )
+                    respond("Rotação automática ligada.")
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    val current = windowManager.defaultDisplay.rotation
+                    val next = when (current) {
+                        Surface.ROTATION_0 -> Surface.ROTATION_90
+                        Surface.ROTATION_90 -> Surface.ROTATION_180
+                        Surface.ROTATION_180 -> Surface.ROTATION_270
+                        else -> Surface.ROTATION_0
+                    }
+                    Settings.System.putInt(
+                        contentResolver,
+                        Settings.System.ACCELEROMETER_ROTATION, 0
+                    )
+                    Settings.System.putInt(
+                        contentResolver,
+                        Settings.System.USER_ROTATION, next
+                    )
+                    respond(
+                        "Girei a tela e travei nessa posição. Diga " +
+                            "“destrava a rotação” para voltar ao automático."
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            respond("Não consegui mexer na rotação (${e.message ?: "erro"}).")
+        }
+    }
 
     private fun openAccessibilitySettingsQuietly() {
         try {

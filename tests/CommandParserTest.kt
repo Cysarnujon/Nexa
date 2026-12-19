@@ -1414,4 +1414,105 @@ class CommandParserTest {
             )
         }
     }
+
+    @Test
+    fun controleDeTelaRolarEAutoRolagem() {
+        fun action(raw: String) =
+            (parse(raw) as NexaCommand.ScreenControl).action
+        assertEquals(NexaScreenControl.SCROLL_DOWN, action("rola pra baixo"))
+        assertEquals(NexaScreenControl.SCROLL_UP, action("rola pra cima"))
+        assertEquals(NexaScreenControl.SCROLL_END, action("rola até o fim"))
+        assertEquals(NexaScreenControl.SCROLL_TOP, action("rola até o topo"))
+        assertEquals(NexaScreenControl.AUTO_SCROLL_START, action("auto rolagem"))
+        assertEquals(NexaScreenControl.AUTO_SCROLL_START, action("rola sozinho"))
+        assertEquals(NexaScreenControl.AUTO_SCROLL_STOP, action("para de rolar"))
+        assertEquals(NexaScreenControl.AUTO_SCROLL_FASTER, action("rola mais rápido"))
+        assertEquals(NexaScreenControl.AUTO_SCROLL_SLOWER, action("rola mais devagar"))
+        // Sem falar da rolagem, velocidade continua sendo a voz.
+        assertEquals(NexaCommand.VoiceControl("faster"), parse("mais rápido"))
+        assertEquals(NexaCommand.VoiceControl("slower"), parse("mais devagar"))
+        // Velocidade pura: níveis presos nas pontas.
+        assertEquals(0, NexaScreenControl.clampSpeedLevel(-3))
+        assertEquals(
+            NexaScreenControl.AUTO_SCROLL_SPEEDS.lastIndex,
+            NexaScreenControl.clampSpeedLevel(99)
+        )
+    }
+
+    @Test
+    fun controleDeTelaTocarDigitarLer() {
+        val tap = parse("toca em parar") as NexaCommand.ScreenControl
+        assertEquals(NexaScreenControl.TAP_LABEL, tap.action)
+        assertEquals("parar", tap.text)
+        val item = parse("toca no item 3") as NexaCommand.ScreenControl
+        assertEquals(NexaScreenControl.TAP_ITEM, item.action)
+        assertEquals(3, item.number)
+        val third = parse("escolhe o terceiro item") as NexaCommand.ScreenControl
+        assertEquals(3, third.number)
+        val typed = parse("digita Bom dia, Fernando!") as NexaCommand.ScreenControl
+        assertEquals(NexaScreenControl.TYPE_TEXT, typed.action)
+        assertEquals("Bom dia, Fernando!", typed.text)
+        fun action(raw: String) =
+            (parse(raw) as NexaCommand.ScreenControl).action
+        assertEquals(NexaScreenControl.DELETE_TEXT, action("apaga o texto"))
+        assertEquals(NexaScreenControl.SELECT_ALL, action("seleciona tudo"))
+        assertEquals(NexaScreenControl.COPY, action("copia o texto selecionado"))
+        assertEquals(NexaScreenControl.PASTE, action("cola o texto"))
+        assertEquals(NexaScreenControl.READ_SCREEN, action("lê a tela"))
+        assertEquals(NexaScreenControl.ROTATION_LOCK, action("trava a rotação"))
+        assertEquals(NexaScreenControl.ROTATION_UNLOCK, action("destrava a rotação"))
+        assertEquals(NexaScreenControl.ROTATE_SCREEN, action("gira a tela"))
+        // Regressões: música, YouTube, memória e TV não são roubados.
+        assertTrue(parse("toca música") is NexaCommand.PlayMusic)
+        assertTrue(parse("abre o primeiro resultado") !is NexaCommand.ScreenControl)
+        assertTrue(parse("apaga da memória meu nome") is NexaCommand.ForgetMemory)
+        assertTrue(parse("pausa") is NexaCommand.TvPause)
+        // Resumo da leitura: sem repetidos, com corte.
+        assertEquals(
+            "Parar. Redefinir. Volta",
+            NexaScreenControl.summarizeVisibleText(
+                listOf("Parar", "Parar", " Redefinir ", "Volta", "")
+            )
+        )
+        assertEquals("", NexaScreenControl.summarizeVisibleText(emptyList()))
+    }
+
+    @Test
+    fun controleDeSistemaEnergiaEConectividade() {
+        fun action(raw: String) =
+            (parse(raw) as NexaCommand.ScreenControl).action
+        assertEquals(NexaScreenControl.POWER_OFF, action("desliga o celular"))
+        assertEquals(NexaScreenControl.REBOOT, action("reinicia o celular"))
+        assertEquals(NexaScreenControl.POWER_MENU, action("abre o menu de energia"))
+        // Conectividade/economia/bloquear já existiam: abre a tela honesta.
+        assertEquals(NexaCommand.OpenSettings("wifi"), parse("liga o wi-fi"))
+        assertEquals(
+            NexaCommand.OpenSettings("bluetooth"), parse("liga o bluetooth")
+        )
+        assertEquals(
+            NexaCommand.OpenSettings("airplane"), parse("liga o modo avião")
+        )
+        assertEquals(
+            NexaCommand.OpenSettings("mobile_data"),
+            parse("liga os dados móveis")
+        )
+        assertEquals(
+            NexaCommand.OpenSettings("battery_saver"),
+            parse("ativa a economia de bateria")
+        )
+        assertEquals(
+            NexaCommand.GlobalAction("lock"), parse("bloqueia a tela")
+        )
+        // Biblioteca: frases executáveis da categoria reconhecidas.
+        val category = NexaCommandLibrary.categories
+            .first { it.title == "Controle de tela" }
+        for (command in category.subcategories.flatMap { it.commands }) {
+            val phrase = command.phrase ?: continue
+            if (command.template) continue
+            assertTrue(
+                "frase da biblioteca não reconhecida: $phrase",
+                parse(phrase) !is NexaCommand.Unknown
+            )
+        }
+    }
 }
