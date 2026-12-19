@@ -130,8 +130,8 @@ class NexaStripActivity : MainActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(24).toFloat()
-                setColor(MainActivity.COLOR_SURFACE)
-                setStroke(dp(1), MainActivity.COLOR_SURFACE_ALT)
+                setColor(NexaUi.COLOR_SURFACE)
+                setStroke(dp(1), NexaUi.COLOR_SURFACE_ALT)
             }
             elevation = dp(10).toFloat()
             setPadding(dp(14), dp(12), dp(10), dp(12))
@@ -147,7 +147,7 @@ class NexaStripActivity : MainActivity() {
             setPadding(0, 0, 0, 0)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(MainActivity.COLOR_ACCENT)
+                setColor(NexaUi.COLOR_ACCENT)
             }
             setOnClickListener {
                 if (listening) {
@@ -168,12 +168,12 @@ class NexaStripActivity : MainActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(6), 0)
         }
-        heardView = label("Ouvindo… pode falar.", 14f, MainActivity.COLOR_MUTED).apply {
+        heardView = label("Ouvindo… pode falar.", 14f, NexaUi.COLOR_MUTED).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         texts.addView(heardView)
-        responseView = label("", 17f, MainActivity.COLOR_TEXT, bold = true).apply {
+        responseView = label("", 17f, NexaUi.COLOR_TEXT, bold = true).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -200,7 +200,7 @@ class NexaStripActivity : MainActivity() {
             textSize = 17f
             isAllCaps = false
             contentDescription = "Fechar faixa do Nexa"
-            setTextColor(MainActivity.COLOR_MUTED)
+            setTextColor(NexaUi.COLOR_MUTED)
             background = ColorDrawable(Color.TRANSPARENT)
             setPadding(0, 0, 0, 0)
             setOnClickListener { closeStrip() }
@@ -226,7 +226,7 @@ class NexaStripActivity : MainActivity() {
     override fun renderListeningState(isListening: Boolean) {
         if (!micReady) return
         (micButton.background as? GradientDrawable)?.setColor(
-            if (isListening) MainActivity.COLOR_LISTENING else MainActivity.COLOR_ACCENT
+            if (isListening) NexaUi.COLOR_LISTENING else NexaUi.COLOR_ACCENT
         )
         micButton.text = if (isListening) "👂" else "🎤"
         if (isListening) startPulse() else stopPulse()

@@ -81,6 +81,7 @@ jobs:
           mkdir -p app/src/test/java/com/nexus/nexa
 
           cp MainActivity.kt app/src/main/java/com/nexus/nexa/MainActivity.kt
+          cp NexaUi.kt app/src/main/java/com/nexus/nexa/NexaUi.kt
           cp NexaStripActivity.kt app/src/main/java/com/nexus/nexa/NexaStripActivity.kt
           cp CommandParser.kt app/src/main/java/com/nexus/nexa/CommandParser.kt
           cp NexaCommandLibrary.kt app/src/main/java/com/nexus/nexa/NexaCommandLibrary.kt

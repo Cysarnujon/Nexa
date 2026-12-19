@@ -124,15 +124,15 @@ open class MainActivity : AppCompatActivity() {
         private const val KEY_REPEAT_INTERVAL_MS = 140L
 
         // Identidade visual Nexa.
-        internal val COLOR_BG = Color.parseColor("#0B1220")
-        internal val COLOR_SURFACE = Color.parseColor("#16233C")
-        internal val COLOR_SURFACE_ALT = Color.parseColor("#1E3050")
-        internal val COLOR_ACCENT = Color.parseColor("#2DD4BF")
-        internal val COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
-        internal val COLOR_TEXT = Color.parseColor("#E8EEF7")
-        internal val COLOR_MUTED = Color.parseColor("#9AA8BE")
-        internal val COLOR_DANGER = Color.parseColor("#F87171")
-        internal val COLOR_LISTENING = Color.parseColor("#F59E0B")
+        internal val COLOR_BG = NexaUi.COLOR_BG
+        internal val COLOR_SURFACE = NexaUi.COLOR_SURFACE
+        internal val COLOR_SURFACE_ALT = NexaUi.COLOR_SURFACE_ALT
+        internal val COLOR_ACCENT = NexaUi.COLOR_ACCENT
+        internal val COLOR_ACCENT_DARK = NexaUi.COLOR_ACCENT_DARK
+        internal val COLOR_TEXT = NexaUi.COLOR_TEXT
+        internal val COLOR_MUTED = NexaUi.COLOR_MUTED
+        internal val COLOR_DANGER = NexaUi.COLOR_DANGER
+        internal val COLOR_LISTENING = NexaUi.COLOR_LISTENING
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -435,48 +435,20 @@ open class MainActivity : AppCompatActivity() {
     // UI programática
     // ========================================================================
 
-    protected fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    protected fun dp(value: Int): Int = NexaUi.dp(this, value)
 
     protected fun roundedBg(color: Int, radiusDp: Int): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(radiusDp).toFloat()
-            setColor(color)
-        }
+        NexaUi.roundedBg(this, color, radiusDp)
 
     protected fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
-        TextView(this).apply {
-            this.text = text
-            textSize = sizeSp
-            setTextColor(color)
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-        }
+        NexaUi.label(this, text, sizeSp, color, bold)
 
-    private fun sectionTitle(text: String): TextView =
-        label(text, 18f, COLOR_ACCENT, bold = true).apply {
-            setPadding(0, dp(22), 0, dp(8))
-        }
+    private fun sectionTitle(text: String): TextView = NexaUi.sectionTitle(this, text)
 
     protected fun actionButton(text: String, accent: Boolean = false): Button =
-        Button(this).apply {
-            this.text = text
-            isAllCaps = false
-            textSize = 15f
-            setTextColor(if (accent) Color.parseColor("#06251F") else COLOR_TEXT)
-            background = roundedBg(if (accent) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
+        NexaUi.actionButton(this, text, accent)
 
-    private fun textField(hint: String): EditText =
-        EditText(this).apply {
-            this.hint = hint
-            setHintTextColor(COLOR_MUTED)
-            setTextColor(COLOR_TEXT)
-            textSize = 16f
-            background = roundedBg(COLOR_SURFACE, 12)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            isSingleLine = true
-        }
+    private fun textField(hint: String): EditText = NexaUi.textField(this, hint)
 
     // ---- navegação (abas + menu lateral) -----------------------------------
     private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico, 4 rotinas, 5 memória
@@ -490,48 +462,16 @@ open class MainActivity : AppCompatActivity() {
     private val expandedCategories = mutableSetOf("Android")
     private var installedAppsCache: List<Pair<String, String>>? = null
 
-    private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(20).toFloat()
-            setColor(COLOR_SURFACE)
-            setStroke(dp(1), COLOR_SURFACE_ALT)
-        }
-        setPadding(dp(18), dp(16), dp(18), dp(16))
-    }
+    private fun card(): LinearLayout = NexaUi.card(this)
 
     private fun cardTitle(icon: String, text: String): TextView =
-        label("$icon  $text", 18f, COLOR_TEXT, bold = true).apply {
-            setPadding(0, 0, 0, dp(10))
-        }
+        NexaUi.cardTitle(this, icon, text)
 
     private fun iconButton(symbol: String, description: String, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = symbol
-            textSize = 21f
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT)
-            contentDescription = description
-            background = roundedBg(COLOR_SURFACE, 14)
-            setOnClickListener { onClick() }
-        }
+        NexaUi.iconButton(this, symbol, description, onClick)
 
     private fun chip(text: String, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            this.text = "“$text”"
-            textSize = 13f
-            setTextColor(COLOR_TEXT)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(18).toFloat()
-                setColor(COLOR_SURFACE)
-                setStroke(dp(1), COLOR_SURFACE_ALT)
-            }
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            setOnClickListener { onClick() }
-        }
+        NexaUi.chip(this, text, onClick)
 
     /**
      * Tela completa reorganizada (mockups do Fernando): home limpa só com
