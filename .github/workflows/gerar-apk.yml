@@ -458,18 +458,25 @@ jobs:
                       android:exported="false"
                       android:excludeFromRecents="true"
                       android:noHistory="true"
+                      android:launchMode="singleInstance"
+                      android:taskAffinity="com.nexus.nexa.faixa"
                       android:showWhenLocked="true"
                       android:turnScreenOn="true"
                       android:theme="@android:style/Theme.Translucent.NoTitleBar" />
                   <!-- Faixa inferior: acordar externo (botão flutuante,
                        segurar volume, widget, tile) abre só esta faixa
                        fina sobre o aplicativo atual, nunca o app inteiro -->
+                  <!-- singleInstance + taskAffinity própria: a faixa vive
+                       numa tarefa separada da tela principal; abrir não
+                       traz o app inteiro para a frente e fechar volta
+                       ao aplicativo anterior, não ao Nexa. -->
                   <activity
                       android:name=".NexaStripActivity"
                       android:exported="false"
                       android:excludeFromRecents="true"
                       android:noHistory="true"
-                      android:launchMode="singleTop"
+                      android:launchMode="singleInstance"
+                      android:taskAffinity="com.nexus.nexa.faixa"
                       android:showWhenLocked="true"
                       android:turnScreenOn="true"
                       android:theme="@style/Theme.Nexa.Strip" />
