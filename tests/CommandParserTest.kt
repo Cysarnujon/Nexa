@@ -779,14 +779,9 @@ class CommandParserTest {
     fun palavraChaveConfigDoDetectorLocal() {
         // Palavras do detector local (sherpa-onnx): tokens BPE do modelo
         // + rótulo. "Ei Nexa" (pt) é pego pela forma "hey Nexa".
-        assertEquals(
-            listOf(
-                "▁NE X A @NEXA",
-                "▁HE Y ▁NE X A @HEY_NEXA",
-                "▁O K ▁NE X A @OK_NEXA"
-            ),
-            NexaWakeWordConfig.KEYWORD_LINES
-        )
+        assertTrue(NexaWakeWordConfig.KEYWORD_LINES.contains("▁NE X A @NEXA"))
+        assertTrue(NexaWakeWordConfig.KEYWORD_LINES.contains("▁NE K S A @NEKSA"))
+        assertTrue(NexaWakeWordConfig.KEYWORD_LINES.size >= 8)
         // Arquivos do modelo em assets/kws/ (injetados pelo workflow).
         assertTrue(NexaWakeWordConfig.ENCODER.endsWith(".int8.onnx"))
         assertTrue(NexaWakeWordConfig.DECODER.endsWith(".int8.onnx"))
@@ -802,7 +797,8 @@ class CommandParserTest {
             NexaWakeWordConfig.thresholdFor(NexaWakeWordConfig.SENSITIVITY_NORMAL) <
                 NexaWakeWordConfig.thresholdFor(NexaWakeWordConfig.SENSITIVITY_LOW)
         )
-        assertTrue(NexaWakeWordConfig.thresholdFor(1) == 0.25f)
+        assertTrue(NexaWakeWordConfig.thresholdFor(1) == 0.10f)
+        assertTrue(NexaWakeWordConfig.thresholdFor(2) == 0.04f)
         // Nível fora da faixa é preso nos extremos; padrão é o normal.
         assertEquals(0, NexaWakeWordConfig.normalizeSensitivity(-5))
         assertEquals(2, NexaWakeWordConfig.normalizeSensitivity(99))

@@ -786,13 +786,25 @@ class NexaAccessibilityService : AccessibilityService() {
      * serviço da palavra-chave, por isso aqui não há notificação de
      * reserva própria. Retorna false se o sistema recusar na hora.
      */
-    internal fun wakeStripListening(origin: String, attemptAt: Long): Boolean {
+    internal fun wakeStripListening(origin: String, attemptAt: Long): Boolean =
+        openStripLikeButton(origin, attemptAt, suppressFallback = true)
+
+    /**
+     * ÚNICO caminho de abertura da faixa já ouvindo: bolinha flutuante,
+     * segurar volume e palavra "Nexa" passam TODOS por aqui (trampolim
+     * -> faixa com EXTRA_LISTEN). Falar "Nexa" = tocar na bolinha.
+     */
+    private fun openStripLikeButton(
+        origin: String,
+        attemptAt: Long,
+        suppressFallback: Boolean
+    ): Boolean {
         logDiag(this, KEY_DIAG_LAST_WAKE_AT, attemptAt)
         return try {
             val trampoline = Intent(this, NexaWakeActivity::class.java).apply {
                 putExtra(NexaWakeActivity.EXTRA_ORIGIN, origin)
                 putExtra(NexaWakeActivity.EXTRA_ATTEMPT_AT, attemptAt)
-                putExtra(NexaWakeActivity.EXTRA_SUPPRESS_FALLBACK, true)
+                putExtra(NexaWakeActivity.EXTRA_SUPPRESS_FALLBACK, suppressFallback)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -803,13 +815,13 @@ class NexaAccessibilityService : AccessibilityService() {
             startActivity(trampoline)
             logDiag(
                 this, KEY_DIAG_LAST_WAKE_RESULT,
-                "palavra-chave: acessibilidade disparou o trampolim, conferindo…"
+                "$origin: acessibilidade disparou o trampolim, conferindo…"
             )
             true
         } catch (e: Exception) {
             logDiag(
                 this, KEY_DIAG_LAST_WAKE_RESULT,
-                "palavra-chave: trampolim recusado " +
+                "$origin: trampolim recusado " +
                     "(${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
             )
             false
@@ -818,26 +830,7 @@ class NexaAccessibilityService : AccessibilityService() {
 
     private fun wakeNexa(origin: String) {
         val attemptAt = System.currentTimeMillis()
-        logDiag(this, KEY_DIAG_LAST_WAKE_AT, attemptAt)
-        try {
-            val trampoline = Intent(this, NexaWakeActivity::class.java).apply {
-                putExtra(NexaWakeActivity.EXTRA_ORIGIN, origin)
-                putExtra(NexaWakeActivity.EXTRA_ATTEMPT_AT, attemptAt)
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_NO_ANIMATION
-                )
-            }
-            startActivity(trampoline)
-            logDiag(this, KEY_DIAG_LAST_WAKE_RESULT, "trampolim disparado, conferindo…")
-        } catch (e: Exception) {
-            logDiag(
-                this, KEY_DIAG_LAST_WAKE_RESULT,
-                "trampolim recusado (${e.javaClass.simpleName}: ${e.message ?: "sem detalhe"})"
-            )
-        }
+        openStripLikeButton(origin, attemptAt, suppressFallback = false)
         mainHandler.postDelayed({ verifyForegroundOrNotify(this, attemptAt) }, VERIFY_FOREGROUND_MS)
     }
 

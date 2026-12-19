@@ -1127,6 +1127,29 @@ open class MainActivity : AppCompatActivity() {
             openBatteryOptimizationSettings()
         }
 
+        // Teste na tela: escuta 10 s mostrando nível do microfone e se
+        // detectou, sem sair do app (a pausa por primeiro plano que
+        // impedia testar aqui foi removida do detector).
+        accessCard.addView(actionButton("🎙️ Testar agora (fale “Nexa”)").apply {
+            setOnClickListener {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO
+                    )
+                    respond("Permita o microfone e toque em Testar de novo.", record = false)
+                } else {
+                    NexaWakeWordStore.startTest(this@MainActivity)
+                    respond(
+                        "Testando por 10 segundos: fale “Nexa” e olhe o " +
+                            "medidor e o resultado nesta tela.",
+                        record = false
+                    )
+                    renderWakeWordStatus()
+                }
+            }
+        }.apply { setPadding(0, dp(12), 0, 0) })
         wakeWordStatusView = label("", 13f, COLOR_MUTED).apply {
             setPadding(0, dp(8), 0, 0)
         }
@@ -1895,8 +1918,40 @@ open class MainActivity : AppCompatActivity() {
                 )
             }
             if (!diag.isNullOrBlank()) append("\nDiagnóstico: $diag")
+            // Medidor do microfone: prova visual de que o som chega.
+            val level = NexaWakeWordStore.micLevel(this@MainActivity)
+            val levelAt = NexaWakeWordStore.micLevelAt(this@MainActivity)
+            val bars = "█".repeat(level / 10) + "░".repeat(10 - level / 10)
+            append("\nMicrofone: $bars $level%")
+            if (levelAt > 0) {
+                val ageS = (System.currentTimeMillis() - levelAt) / 1000
+                append(if (ageS <= 2) " (ao vivo)" else " (há ${ageS}s — serviço parado?)")
+            }
+            val soundAt = NexaWakeWordStore.lastSoundAt(this@MainActivity)
+            append(
+                "\nÚltimo som ouvido: " + if (soundAt > 0)
+                    java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                        .format(java.util.Date(soundAt))
+                else "nunca (microfone mudo ou serviço parado)"
+            )
+            NexaWakeWordStore.testResult(this@MainActivity)?.let {
+                if (NexaWakeWordStore.isTesting(this@MainActivity) ||
+                    it.startsWith("✅")
+                ) append("\nTeste: $it")
+            }
+            val log = NexaWakeWordStore.eventLog(this@MainActivity)
+            if (log.isNotEmpty()) {
+                append("\nRegistro:\n").append(log.joinToString("\n") { "• $it" })
+            }
+        }
+        // Atualiza medidor/teste ao vivo enquanto esta tela existe.
+        mainHandler.removeCallbacks(wakeStatusPoll)
+        if (enabled || NexaWakeWordStore.isTesting(this)) {
+            mainHandler.postDelayed(wakeStatusPoll, 600L)
         }
     }
+
+    private val wakeStatusPoll = Runnable { renderWakeWordStatus() }
 
     private fun setWakeWordEnabled(want: Boolean) {
         if (!want) {
