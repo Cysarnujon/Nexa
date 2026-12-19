@@ -4470,26 +4470,92 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showTeachDialog(phrase: String) {
-        val actions = NexaCommandLibrary.categories
-            .flatMap { it.subcategories }
-            .flatMap { it.commands }
-            .filter { !it.template && it.phrase != null }
-            .map { it.phrase!! }
-            .distinct() +
-            routines.map { "rotina ${it.name}" } +
-            customActions.map { it.name }
-        if (actions.isEmpty()) {
+        val options = NexaTeachOptions.build(
+            routineNames = routines.map { it.name },
+            customActionNames = customActions.map { it.name }
+        )
+        if (options.isEmpty()) {
             respond("Não achei ações da biblioteca para associar.", record = false)
             return
         }
-        AlertDialog.Builder(this)
+        // View própria: setMessage + setItems no mesmo AlertDialog se
+        // anulam (a mensagem esconde a lista) — era por isso que só o
+        // CANCELAR aparecia. Aqui pergunta, busca e lista rolável
+        // convivem, com altura fixa pra lista nunca colapsar.
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        root.addView(label(
+            "Quando você disser isso, o que eu devo fazer? " +
+                "Toque numa opção para ensinar.",
+            15f, COLOR_TEXT
+        ))
+        val search = textField("Buscar ação, rotina ou comando…").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        root.addView(search)
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(380)
+            ).apply { topMargin = dp(10) }
+            addView(listContainer)
+        }
+        root.addView(scroll)
+
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Ensinar: “$phrase”")
-            .setMessage("Quando você disser isso, o que eu devo fazer?")
-            .setItems(actions.toTypedArray()) { _, which ->
-                learnCommand(phrase, actions[which])
-            }
+            .setView(root)
             .setNegativeButton("Cancelar", null)
-            .show()
+            .create()
+
+        fun renderOptions(query: String) {
+            listContainer.removeAllViews()
+            val visible = NexaTeachOptions.filter(options, query)
+            if (visible.isEmpty()) {
+                listContainer.addView(label(
+                    "Nada encontrado para “$query”. Apague a busca para ver tudo.",
+                    14f, COLOR_MUTED
+                ).apply { setPadding(0, dp(10), 0, dp(10)) })
+                return
+            }
+            var lastGroup: String? = null
+            for (option in visible) {
+                if (option.group != lastGroup) {
+                    lastGroup = option.group
+                    listContainer.addView(label(
+                        option.group, 13f, COLOR_ACCENT, bold = true
+                    ).apply { setPadding(0, dp(14), 0, dp(4)) })
+                }
+                listContainer.addView(label(option.label, 15f, COLOR_TEXT).apply {
+                    background = roundedBg(COLOR_SURFACE, 12)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        learnCommand(phrase, option.phrase)
+                    }
+                })
+            }
+        }
+        renderOptions("")
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {
+                renderOptions(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        dialog.show()
     }
 
     private fun updateContext(command: NexaCommand) {

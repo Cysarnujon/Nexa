@@ -955,4 +955,32 @@ class CommandParserTest {
         assertTrue(parse("que horas são") is NexaCommand.WhatTime)
         assertUnknown("tempo")
     }
+
+    // ------------------------------------------------- diálogo "Ensinar"
+
+    @Test
+    fun opcoesDeEnsinoNuncaVaziasEComBusca() {
+        val options = NexaTeachOptions.build(
+            routineNames = listOf("modo cinema", "modo cinema"),
+            customActionNames = listOf("hora de focar")
+        )
+        // Lista nunca vazia: ações/rotinas dele + biblioteca executável.
+        assertTrue(options.size > 50)
+        assertEquals("hora de focar", options.first().phrase)
+        assertTrue(options.any { it.phrase == "rotina modo cinema" })
+        // Duplicata de rotina entra uma vez só.
+        assertEquals(1, options.count { it.phrase == "rotina modo cinema" })
+        // Comando conhecido da biblioteca está lá (ex.: lanterna do print).
+        assertTrue(options.any { it.phrase == "liga a lanterna" })
+        // Modelo com lacuna e planejado ficam fora.
+        assertTrue(options.none { it.phrase.endsWith(" ") || it.phrase.isBlank() })
+        assertTrue(options.none { it.label.contains("Gravar a tela") })
+        // Busca sem acento acha e busca vazia devolve tudo.
+        val found = NexaTeachOptions.filter(options, "lanterna")
+        assertTrue(found.isNotEmpty() && found.all {
+            CommandParser.normalize("${it.label} ${it.phrase}").contains("lanterna")
+        })
+        assertEquals(options.size, NexaTeachOptions.filter(options, "").size)
+        assertTrue(NexaTeachOptions.filter(options, "xyzzy inexistente").isEmpty())
+    }
 }

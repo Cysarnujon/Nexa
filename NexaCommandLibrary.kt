@@ -398,3 +398,68 @@ object NexaCommandLibrary {
         return results
     }
 }
+
+/** Opção tocável do diálogo "Ensinar": rótulo visível + frase executada. */
+data class NexaTeachOption(
+    val label: String,
+    val phrase: String,
+    val group: String
+)
+
+/**
+ * Monta as opções do diálogo "Ensinar" (frase não entendida -> ação).
+ * Lógica pura/testável: ações personalizadas e rotinas primeiro (são as
+ * do próprio Fernando), depois comandos executáveis da biblioteca.
+ * Modelos com lacuna e itens planejados ficam fora; duplicatas pela
+ * frase normalizada aparecem uma vez só.
+ */
+object NexaTeachOptions {
+
+    fun build(
+        routineNames: List<String>,
+        customActionNames: List<String>
+    ): List<NexaTeachOption> {
+        val options = mutableListOf<NexaTeachOption>()
+        val seen = mutableSetOf<String>()
+        fun add(label: String, phrase: String, group: String) {
+            val cleanPhrase = phrase.trim()
+            if (cleanPhrase.isEmpty()) return
+            if (!seen.add(CommandParser.normalize(cleanPhrase))) return
+            options.add(NexaTeachOption(label.trim(), cleanPhrase, group))
+        }
+        for (name in customActionNames) {
+            add("⚡ $name", name, "Suas ações")
+        }
+        for (name in routineNames) {
+            add("🔁 Rotina: $name", "rotina $name", "Suas rotinas")
+        }
+        for (category in NexaCommandLibrary.categories) {
+            for (subcategory in category.subcategories) {
+                for (command in subcategory.commands) {
+                    val phrase = command.phrase ?: continue
+                    if (command.template) continue
+                    if (command.status == NexaCommandStatus.SOON) continue
+                    add(
+                        "${command.status.badge} ${command.title} — “$phrase”",
+                        phrase,
+                        "${category.title} · ${subcategory.title}"
+                    )
+                }
+            }
+        }
+        return options
+    }
+
+    /** Filtro da busca do diálogo: sem acento/caixa, todas as palavras. */
+    fun filter(options: List<NexaTeachOption>, query: String): List<NexaTeachOption> {
+        val wanted = CommandParser.normalize(query)
+        if (wanted.isBlank()) return options
+        val words = wanted.split(' ')
+        return options.filter { option ->
+            val haystack = CommandParser.normalize(
+                "${option.group} ${option.label} ${option.phrase}"
+            )
+            words.all { it in haystack }
+        }
+    }
+}
