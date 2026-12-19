@@ -95,6 +95,7 @@ jobs:
           cp NexaAi.kt app/src/main/java/com/nexus/nexa/NexaAi.kt
           cp NexaAppAutomation.kt app/src/main/java/com/nexus/nexa/NexaAppAutomation.kt
           cp NexaAssistantService.kt app/src/main/java/com/nexus/nexa/NexaAssistantService.kt
+          cp NexaScreenControl.kt app/src/main/java/com/nexus/nexa/NexaScreenControl.kt
           cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
           cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
           cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
@@ -311,7 +312,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="nexa_accessibility_description">Segurar o botão de volume (tela ligada) acorda o Nexa já ouvindo, e comandos de voz como voltar, tela inicial, capturar a tela e bloquear a tela funcionam em qualquer aplicativo. Para comandos dentro de aplicativos mapeados (Google Agenda, Relógio, Google Keep e YouTube, ex.: criar evento, anotar no Keep, cronômetro, curtir vídeo), o Nexa lê os rótulos dos botões da tela atual só no momento do comando, toca por você e não guarda conteúdo da tela. Se você pedir para gravar um caminho, ele guarda só os rótulos dos botões que você tocar, até você mandar parar.</string>
+              <string name="nexa_accessibility_description">Segurar o botão de volume (tela ligada) acorda o Nexa já ouvindo, e comandos de voz como voltar, tela inicial, capturar a tela e bloquear a tela funcionam em qualquer aplicativo. Para comandos dentro de aplicativos mapeados (Google Agenda, Relógio, Google Keep e YouTube, ex.: criar evento, anotar no Keep, cronômetro, curtir vídeo), o Nexa lê os rótulos dos botões da tela atual só no momento do comando, toca por você e não guarda conteúdo da tela. Se você pedir para gravar um caminho, ele guarda só os rótulos dos botões que você tocar, até você mandar parar. Comandos de controle de tela (rolar, auto rolagem, tocar em botão pelo nome ou item por número, digitar no campo focado) agem no aplicativo aberto; ler a tela em voz alta só acontece quando você pede “lê a tela”, e nada do conteúdo é guardado.</string>
           </resources>
           EOF
 
@@ -324,7 +325,7 @@ jobs:
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:accessibilityEventTypes="typeWindowStateChanged|typeViewClicked"
               android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagRequestFilterKeyEvents|flagRequestAccessibilityButton|flagReportViewIds"
+              android:accessibilityFlags="flagRequestFilterKeyEvents|flagRequestAccessibilityButton|flagReportViewIds|flagRetrieveInteractiveWindows"
               android:canRetrieveWindowContent="true"
               android:canPerformGestures="true"
               android:description="@string/nexa_accessibility_description"
