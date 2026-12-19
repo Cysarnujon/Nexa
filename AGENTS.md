@@ -41,6 +41,13 @@ Idioma do projeto e dos registros: português (pt-BR).
    (`app-release.apk`) sai como artifact do run (`gh run download <id>`).
 7. **Nunca commitar segredos** (chaves de API, senhas). Cada agente mantém as suas
    na configuração local dele, fora do repo.
+8. **Checkpoint antes do limite:** tarefa longa não espera "acabar o contexto" para
+   registrar o estado. Perto do limite (ou ao pausar/trocar de sessão), o agente
+   grava o checkpoint na seção **Checkpoint atual** abaixo e commita+pusha na sua
+   branch — com prefixo `[opencode] checkpoint:` / `[hermes] checkpoint:`.
+   Nunca deixar o estado só na memória ou só em arquivos não commitados. Se o
+   build estiver quebrado no meio, commitar mesmo assim como checkpoint WIP,
+   dizendo o erro exato. Quem retomar lê o checkpoint **antes** de mexer no código.
 
 ## Notas do projeto (para os dois agentes)
 
@@ -66,9 +73,41 @@ Idioma do projeto e dos registros: português (pt-BR).
 
 - Clone local compartilhado criado em `C:\Users\ferna\Nexa` (`main` @ `1612de7`).
 
+## Checkpoint atual (continuidade)
+
+Preencher sempre que parar no meio de uma tarefa (perto do limite, troca de
+sessão/agente ou bloqueio). Formato:
+
+- **Objetivo:** o que está sendo feito e para quem (issue/PR, se houver).
+- **Feito:** arquivos alterados e commits já feitos (hash + resumo).
+- **Onde parou:** arquivo/função/passo exato da interrupção.
+- **Pendente / próximo passo:** primeira ação de quem retomar, em ordem.
+- **Decisões e hipóteses:** o que já foi decidido/descartado (não repetir caminho morto).
+- **Bloqueios/erros:** mensagem de erro exata, run/build relevante.
+- **Como verificar:** comando/teste/build esperado para confirmar o avanço.
+- **Estado git:** branch atual, arquivos não commitados (idealmente nenhum), último hash.
+
+### Checkpoint vigente
+
+- **Objetivo:** implantar a coordenação assíncrona OpenCode ↔ Hermes (este arquivo).
+- **Feito:** branch `feature/opencode-coordenacao-agentes`, commit `9ede0c1`
+  `[opencode] Adiciona AGENTS.md de coordenaçao entre agentes`, PR nº 3 aberto,
+  labels `hermes`/`opencode` criadas, regra de checkpoint adicionada nesta atualização.
+- **Onde parou:** PR nº 3 aguardando revisão do Hermes e merge do dono.
+- **Pendente / próximo passo:** Hermes revisa/comenta o PR nº 3 → dono mergeia →
+  próxima tarefa grande vira issue com a label do agente responsável.
+- **Decisões:** prefixos `[opencode]`/`[hermes]`; branches `feature/<agente>-<slug>`
+  (disparam o APK); sem push direto na `main`; checkpoint antes do limite.
+- **Bloqueios/erros:** nenhum. Build da branch (run 50532162113) disparado no push.
+- **Como verificar:** `gh pr view 3 -R Cysarnujon/Nexa` e
+  `gh run list -R Cysarnujon/Nexa --limit 3`.
+- **Estado git:** branch `feature/opencode-coordenacao-agentes` sincronizada com
+  `origin` após este commit; nenhum arquivo pendente além deste `AGENTS.md`.
+
 ## Registro por agente (último commit no repo)
 
-- **OpenCode:** primeiro commit será o desta branch/PR de coordenação.
+- **OpenCode:** `9ede0c1` — "[opencode] Adiciona AGENTS.md de coordenaçao entre agentes"
+  (+ regra de checkpoint neste mesmo PR; ver `git log` da branch).
 - **Hermes:** nenhum commit ainda. Em 2026-12-19 16:37 (horário local) ele só
   pesquisou o repo via GitHub CLI (leitura), sem editar arquivos nem commitar.
 - **Vibe Agent:** `1612de7` — “Fix strip activity UI context” (2026-12-19).
