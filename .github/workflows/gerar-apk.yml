@@ -94,6 +94,7 @@ jobs:
           cp NexaYoutube.kt app/src/main/java/com/nexus/nexa/NexaYoutube.kt
           cp NexaAi.kt app/src/main/java/com/nexus/nexa/NexaAi.kt
           cp NexaAppAutomation.kt app/src/main/java/com/nexus/nexa/NexaAppAutomation.kt
+          cp NexaAssistantService.kt app/src/main/java/com/nexus/nexa/NexaAssistantService.kt
           cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
           cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
           cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
@@ -330,6 +331,30 @@ jobs:
               android:notificationTimeout="100" />
           EOF
 
+          # Assistente padrão do Android: declaração do serviço de
+          # interação de voz. recognitionService é obrigatório para
+          # ser assistente; o Nexa delega ao reconhecedor do sistema
+          # (não tem ASR próprio). supportsAssist + lançamento pela
+          # tela bloqueada fazem o gesto/botão do sistema abrir a
+          # faixa já ouvindo. Quem escolhe o padrão é o Fernando na
+          # tela do sistema; sem root nenhum app se impõe.
+          cat << 'EOF' > app/src/main/res/xml/voice_interaction_service.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:recognitionService="com.nexus.nexa/.NexaRecognitionService"
+              android:sessionService="com.nexus.nexa/.NexaVoiceInteractionSessionService"
+              android:supportsAssist="true"
+              android:supportsLaunchVoiceAssistFromKeyguard="true" />
+          EOF
+
+          # Metadados do serviço de reconhecimento (delegação ao
+          # reconhecedor do sistema; configurações abrem o Nexa).
+          cat << 'EOF' > app/src/main/res/xml/recognition_service.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <recognition-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="com.nexus.nexa.MainActivity" />
+          EOF
+
           cat << 'EOF' > app/src/main/res/xml/widget_nexa_info.xml
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
@@ -480,16 +505,26 @@ jobs:
                        numa tarefa separada da tela principal; abrir não
                        traz o app inteiro para a frente e fechar volta
                        ao aplicativo anterior, não ao Nexa. -->
+                  <!-- exported=true + ACTION_ASSIST: o gesto/botão de
+                       assistente do sistema (e outros apps pedindo
+                       assistência) abrem a mesma faixa já ouvindo.
+                       Os caminhos internos (bolinha, palavra-chave,
+                       segurar volume, widget, tile) não mudam. -->
                   <activity
                       android:name=".NexaStripActivity"
-                      android:exported="false"
+                      android:exported="true"
                       android:excludeFromRecents="true"
                       android:noHistory="true"
                       android:launchMode="singleInstance"
                       android:taskAffinity="com.nexus.nexa.faixa"
                       android:showWhenLocked="true"
                       android:turnScreenOn="true"
-                      android:theme="@style/Theme.Nexa.Strip" />
+                      android:theme="@style/Theme.Nexa.Strip">
+                      <intent-filter>
+                          <action android:name="android.intent.action.ASSIST" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                      </intent-filter>
+                  </activity>
                   <receiver
                       android:name=".NexaWidget"
                       android:exported="true"
@@ -562,6 +597,47 @@ jobs:
                       android:name=".NexaWakeWordService"
                       android:exported="false"
                       android:foregroundServiceType="microphone" />
+                  <!-- Assistente padrão do Android (opcional, escolhido
+                       pelo Fernando em Apps padrão → App de assistência
+                       digital): o gesto/botão do sistema abre a faixa
+                       já ouvindo. BIND_VOICE_INTERACTION/BIND_SPEECH_
+                       RECOGNITION_SERVICE são permissões de proteção
+                       dos serviços (só o sistema liga neles), não
+                       permissões novas pedidas ao usuário. -->
+                  <service
+                      android:name=".NexaVoiceInteractionService"
+                      android:exported="true"
+                      android:label="Nexa"
+                      android:icon="@drawable/ic_nexa"
+                      android:permission="android.permission.BIND_VOICE_INTERACTION">
+                      <intent-filter>
+                          <action android:name="android.service.voice.VoiceInteractionService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.voice_interaction"
+                          android:resource="@xml/voice_interaction_service" />
+                  </service>
+                  <service
+                      android:name=".NexaVoiceInteractionSessionService"
+                      android:exported="true"
+                      android:label="Nexa"
+                      android:permission="android.permission.BIND_VOICE_INTERACTION" />
+                  <!-- Reconhecimento exigido para ser assistente: delega
+                       ao reconhecedor do sistema (sem ASR próprio e sem
+                       chamar a si mesmo). -->
+                  <service
+                      android:name=".NexaRecognitionService"
+                      android:exported="true"
+                      android:label="Nexa"
+                      android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.speech.RecognitionService" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.speech.recognition_service"
+                          android:resource="@xml/recognition_service" />
+                  </service>
               </application>
           </manifest>
           EOF
