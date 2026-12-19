@@ -315,11 +315,92 @@ object NexaCommandLibrary {
             "YouTube", "▶️",
             listOf(
                 NexaLibrarySubcategory(
-                    "No celular",
+                    "Reprodução",
                     listOf(
-                        ok("Abrir o YouTube", "abre o youtube"),
-                        model("Pesquisar no YouTube", "procura no youtube "),
-                        soon("Tocar/pausar vídeo por voz", "Depende do app; “pausa a música” já funciona")
+                        ok("Abrir YouTube", "abre o youtube"),
+                        ok("Reproduzir vídeo", "reproduz o vídeo"),
+                        ok("Pausar vídeo", "pausa o vídeo", "“Pausa” sozinho continua sendo da TV"),
+                        ok("Continuar reprodução", "continua o vídeo"),
+                        ok("Avançar vídeo", "avança o vídeo"),
+                        ok("Voltar vídeo", "volta o vídeo 10 segundos"),
+                        ok("Próximo vídeo", "próximo vídeo"),
+                        ok("Vídeo anterior", "vídeo anterior"),
+                        ok("Reiniciar vídeo", "reinicia o vídeo"),
+                        ok("Reproduzir do início", "reproduz o vídeo do início"),
+                        lock("Ativar tela cheia", "ativa a tela cheia do vídeo", "Acessibilidade ligada; botão visível no vídeo"),
+                        lock("Sair da tela cheia", "sai da tela cheia do vídeo", "Acessibilidade ligada; botão visível no vídeo")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Pesquisa",
+                    listOf(
+                        model("Pesquisar no YouTube", "procura no youtube ", "Ex.: procura no youtube Gusttavo Lima"),
+                        model("Buscar no YouTube", "buscar ", "Complete e termine com “no youtube”"),
+                        model("Buscar música", "buscar música ", "Complete e termine com “no youtube”"),
+                        model("Buscar vídeos sobre", "buscar vídeos sobre ", "Complete e termine com “no youtube”"),
+                        model("Buscar canais", "buscar canais de ", "Complete e termine com “no youtube”"),
+                        model("Pesquisar tutoriais", "pesquisar tutoriais de ", "Complete e termine com “no youtube”"),
+                        model("Pesquisar vídeos recentes", "pesquisar vídeos recentes sobre ", "Complete e termine com “no youtube”"),
+                        lock("Abrir primeiro resultado", "abre o primeiro resultado", "Acessibilidade ligada; resultados visíveis na tela")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Controle",
+                    listOf(
+                        ok("Aumentar volume do vídeo", "aumenta o volume do youtube", "“Aumenta o volume” sozinho continua sendo da TV"),
+                        ok("Diminuir volume do vídeo", "diminui o volume do youtube"),
+                        ok("Silenciar vídeo", "silencia o vídeo"),
+                        ok("Ativar som do vídeo", "ativa o som do vídeo"),
+                        ok("Avançar 10 segundos", "avança o vídeo 10 segundos"),
+                        ok("Voltar 10 segundos", "volta o vídeo 10 segundos"),
+                        ok("Avançar 30 segundos", "avança o vídeo 30 segundos"),
+                        ok("Voltar 30 segundos", "volta o vídeo 30 segundos"),
+                        lock("Aumentar velocidade", "aumenta a velocidade do vídeo", "Acessibilidade ligada; menu do vídeo"),
+                        lock("Diminuir velocidade", "diminui a velocidade do vídeo", "Acessibilidade ligada; menu do vídeo"),
+                        lock("Velocidade normal", "velocidade normal do vídeo", "Acessibilidade ligada; menu do vídeo")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Navegação",
+                    listOf(
+                        ok("Abrir Shorts", "abre os shorts"),
+                        ok("Abrir inscrições", "abre as inscrições do youtube"),
+                        ok("Abrir histórico", "abre o histórico do youtube"),
+                        ok("Abrir biblioteca", "abre a biblioteca do youtube"),
+                        ok("Abrir playlists", "abre as playlists do youtube"),
+                        ok("Abrir vídeos curtidos", "abre os vídeos curtidos"),
+                        ok("Abrir downloads", "abre os downloads do youtube"),
+                        ok("Abrir página inicial", "abre a página inicial do youtube"),
+                        ok("Abrir meu canal", "abre meu canal no youtube")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Música",
+                    listOf(
+                        model("Tocar música no YouTube", "toca ", "Complete e termine com “no youtube”; sem isso toca arquivo do aparelho"),
+                        model("Tocar artista no YouTube", "toca músicas de ", "Complete e termine com “no youtube”"),
+                        model("Tocar álbum no YouTube", "toca o álbum ", "Complete e termine com “no youtube”"),
+                        model("Tocar playlist no YouTube", "toca a playlist ", "Complete e termine com “no youtube”"),
+                        ok("Músicas relaxantes", "toca músicas relaxantes no youtube"),
+                        ok("Música para dormir", "toca música para dormir no youtube"),
+                        ok("Música para estudar", "toca música para estudar no youtube"),
+                        ok("Próxima música no YouTube", "próxima música no youtube"),
+                        lock("Repetir música", "repetir música no youtube", "Acessibilidade ligada; playlist tocando"),
+                        lock("Reprodução aleatória", "ativa a reprodução aleatória no youtube", "Acessibilidade ligada; playlist tocando")
+                    )
+                ),
+                NexaLibrarySubcategory(
+                    "Outros comandos",
+                    listOf(
+                        lock("Inscrever-se no canal", "inscreve no canal", "Acessibilidade ligada; botão visível no vídeo"),
+                        lock("Curtir vídeo", "curte o vídeo", "Acessibilidade ligada; botão visível no vídeo"),
+                        lock("Descurtir vídeo", "descurte o vídeo", "Acessibilidade ligada; botão visível no vídeo"),
+                        lock("Adicionar aos favoritos", "adiciona o vídeo aos favoritos", "Acessibilidade ligada; Salvar/Favoritos visíveis"),
+                        lock("Compartilhar vídeo", "compartilha o vídeo", "Acessibilidade ligada; botão visível no vídeo"),
+                        lock("Ativar legendas", "ativa as legendas do vídeo", "Acessibilidade ligada; controles visíveis"),
+                        lock("Desativar legendas", "desativa as legendas do vídeo", "Acessibilidade ligada; controles visíveis"),
+                        lock("Mostrar descrição", "mostra a descrição do vídeo", "Acessibilidade ligada; descrição visível"),
+                        lock("Ativar modo ambiente", "ativa o modo ambiente do vídeo", "Acessibilidade ligada; só em alguns vídeos")
                     )
                 ),
                 NexaLibrarySubcategory(

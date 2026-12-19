@@ -4241,6 +4241,7 @@ open class MainActivity : AppCompatActivity() {
             is NexaCommand.SetTimer -> setTimer(command.seconds, command.label)
             is NexaCommand.WebSearch -> webSearch(command.query)
             is NexaCommand.YoutubeSearch -> youtubeSearch(command.query)
+            is NexaCommand.YoutubeAction -> youtubeAction(command)
             is NexaCommand.RunRoutine -> {
                 val routine = NexaRoutineStore.findBySpokenName(routines, command.name)
                 if (routine != null) runRoutine(routine)
@@ -4803,6 +4804,7 @@ open class MainActivity : AppCompatActivity() {
         • Mídia: “toca música”, “pausa a música”, “próxima música”, “música anterior”.
         • Tempo: “alarme para as 7 e meia”, “timer de 10 minutos”, “que horas são”, “que dia é hoje”.
         • Busca e mapas: “pesquisa receita de bolo”, “procura no YouTube música ao vivo”, “rota para o centro”, “onde estou”.
+        • YouTube: “abre os shorts”, “pausa o vídeo”, “avança o vídeo 30 segundos”, “curte o vídeo”, “ativa as legendas do vídeo”, “toca Gusttavo Lima no YouTube”.
         • Sistema: “quanto espaço livre”, “informações do aparelho”, “quais sensores”, “abre as permissões”.
         • Com acessibilidade ligada: segurar volume acorda o Nexa; “volta”, “tela inicial”, “aplicativos recentes”, “abre as notificações”, “configurações rápidas”, “captura a tela”, “bloqueia a tela”, “divide a tela”.
         • Com acesso a notificações ligado: “lê as notificações”, “limpa as notificações”, “abre a última notificação”.
@@ -5891,19 +5893,191 @@ open class MainActivity : AppCompatActivity() {
             respond("O que você quer procurar no YouTube?")
             return
         }
-        val url = "https://www.youtube.com/results?search_query=" + Uri.encode(query)
+        openYoutubeUrl(
+            NexaYoutube.searchUrl(query),
+            "Procurando “$query” no YouTube."
+        )
+    }
+
+    /** Abre uma URL do YouTube no app; sem o app, cai para o navegador. */
+    private fun openYoutubeUrl(url: String, successText: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                setPackage("com.google.android.youtube")
+                setPackage(NexaYoutube.PACKAGE)
             })
-            respond("Procurando “$query” no YouTube.")
+            respond(successText)
         } catch (_: ActivityNotFoundException) {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                respond("Procurando “$query” no YouTube pelo navegador.")
+                respond("$successText (Pelo navegador, porque o aplicativo " +
+                    "do YouTube não foi encontrado.)")
             } catch (_: ActivityNotFoundException) {
                 respond("Não consegui abrir o YouTube nem o navegador.")
             }
+        }
+    }
+
+    /**
+     * Comandos do YouTube no celular: deep link para abrir/buscar/
+     * navegar, tecla de mídia para reprodução, volume do fluxo de
+     * mídia e acessibilidade para botão visível da tela atual. O que
+     * depende da tela só confirma sucesso se o botão foi tocado.
+     */
+    private fun youtubeAction(command: NexaCommand.YoutubeAction) {
+        val action = command.action
+        when (action) {
+            NexaYoutube.OPEN -> openAppByName("youtube")
+            NexaYoutube.SEARCH -> {
+                val query = command.query.orEmpty()
+                if (query.isBlank()) {
+                    respond("O que você quer procurar no YouTube?")
+                } else {
+                    openYoutubeUrl(
+                        NexaYoutube.searchUrl(query, command.detail),
+                        NexaYoutube.successText(action, query)
+                    )
+                }
+            }
+            NexaYoutube.NAVIGATE -> {
+                val url = NexaYoutube.navigationUrl(command.query)
+                if (url == null) {
+                    respond("Não conheço esse destino no YouTube.")
+                } else {
+                    openYoutubeUrl(
+                        url, NexaYoutube.successText(action, command.query)
+                    )
+                }
+            }
+            NexaYoutube.PLAY -> youtubeMediaKey(
+                KeyEvent.KEYCODE_MEDIA_PLAY, action
+            )
+            NexaYoutube.PAUSE -> youtubeMediaKey(
+                KeyEvent.KEYCODE_MEDIA_PAUSE, action
+            )
+            NexaYoutube.NEXT -> youtubeMediaKey(
+                KeyEvent.KEYCODE_MEDIA_NEXT, action
+            )
+            NexaYoutube.PREVIOUS -> youtubeMediaKey(
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, action
+            )
+            NexaYoutube.FORWARD -> youtubeSeek(
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, action,
+                command.amount ?: 10
+            )
+            NexaYoutube.BACKWARD -> youtubeSeek(
+                KeyEvent.KEYCODE_MEDIA_REWIND, action,
+                command.amount ?: 10
+            )
+            NexaYoutube.RESTART -> youtubeMediaKey(
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, action
+            )
+            NexaYoutube.VOLUME_UP -> youtubeVolume(
+                AudioManager.ADJUST_RAISE, command.amount ?: 1, action
+            )
+            NexaYoutube.VOLUME_DOWN -> youtubeVolume(
+                AudioManager.ADJUST_LOWER, command.amount ?: 1, action
+            )
+            NexaYoutube.MUTE -> youtubeVolume(
+                AudioManager.ADJUST_MUTE, 1, action
+            )
+            NexaYoutube.UNMUTE -> youtubeVolume(
+                AudioManager.ADJUST_UNMUTE, 1, action
+            )
+            NexaYoutube.OPEN_FIRST_RESULT -> {
+                val service = NexaAccessibilityService.instance()
+                if (service == null) {
+                    respond(
+                        "Para abrir o primeiro resultado eu preciso da " +
+                            "acessibilidade do Nexa ligada, com os " +
+                            "resultados do YouTube na tela."
+                    )
+                } else {
+                    service.clickYoutubeFirstResult { clicked ->
+                        respond(
+                            if (clicked) NexaYoutube.successText(action)
+                            else NexaYoutube.failureText(action)
+                        )
+                    }
+                }
+            }
+            else -> {
+                // Botão visível da tela atual (tela cheia, legendas,
+                // curtir, inscrever-se, compartilhar, velocidade...).
+                val sequence = NexaYoutube.clickSequence(action)
+                val service = NexaAccessibilityService.instance()
+                when {
+                    sequence.isEmpty() ->
+                        respond(NexaYoutube.failureText(action))
+                    service == null -> respond(
+                        "Para isso eu preciso da acessibilidade do Nexa " +
+                            "ligada e do vídeo aberto no YouTube, com os " +
+                            "controles visíveis."
+                    )
+                    else -> service.clickYoutubeSequence(sequence) { clicked ->
+                        respond(
+                            if (clicked) NexaYoutube.successText(action)
+                            else NexaYoutube.failureText(action)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun youtubeMediaKey(keyCode: Int, action: String) {
+        try {
+            if (action != NexaYoutube.PAUSE) NexaSpeechOutput.stop()
+            val audio = audioManager()
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            val text = NexaYoutube.successText(action)
+            // Não falar por cima do vídeo que (re)começou.
+            val silent = action == NexaYoutube.PLAY ||
+                action == NexaYoutube.NEXT || action == NexaYoutube.RESTART
+            respond(text, speakText = if (silent) null else text, record = !silent)
+        } catch (e: Exception) {
+            respond(
+                "Não consegui controlar o vídeo (${e.message ?: "erro"}). " +
+                    "Abra o YouTube e deixe um vídeo tocando primeiro."
+            )
+        }
+    }
+
+    /** Avanço/retrocesso: tecla de mídia pula ~10 s por toque no YouTube. */
+    private fun youtubeSeek(keyCode: Int, action: String, seconds: Int) {
+        try {
+            val audio = audioManager()
+            val taps = ((seconds + 9) / 10).coerceIn(1, 60)
+            repeat(taps) {
+                audio.dispatchMediaKeyEvent(
+                    KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+                )
+                audio.dispatchMediaKeyEvent(
+                    KeyEvent(KeyEvent.ACTION_UP, keyCode)
+                )
+            }
+            val text = NexaYoutube.successText(action, amount = seconds)
+            respond(text, speakText = null, record = false)
+        } catch (e: Exception) {
+            respond(
+                "Não consegui ${if (action == NexaYoutube.FORWARD) "avançar" else "voltar"} " +
+                    "o vídeo (${e.message ?: "erro"})."
+            )
+        }
+    }
+
+    private fun youtubeVolume(direction: Int, steps: Int, action: String) {
+        try {
+            val audio = audioManager()
+            repeat(steps.coerceIn(1, 20)) {
+                audio.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC, direction,
+                    AudioManager.FLAG_SHOW_UI
+                )
+            }
+            respond(NexaYoutube.successText(action))
+        } catch (e: Exception) {
+            respond("Não consegui mexer no volume do vídeo (${e.message ?: "erro"}).")
         }
     }
 

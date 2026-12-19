@@ -153,7 +153,7 @@ class CommandParserTest {
         assertEquals(NexaCommand.OpenApp("whatsapp"), parse("abre o whatsapp"))
         assertEquals(NexaCommand.OpenApp("camera"), parse("abrir câmera"))
         assertEquals(NexaCommand.OpenApp("configuracoes"), parse("abre as configurações"))
-        assertEquals(NexaCommand.OpenApp("youtube"), parse("abre o youtube"))
+        assertEquals(NexaYoutube.OPEN, (parse("abre o youtube") as NexaCommand.YoutubeAction).action)
         assertEquals(NexaCommand.OpenApp("instagram"), parse("abre o instagram"))
         assertEquals(NexaCommand.OpenApp("netflix"), parse("abre a netflix"))
         assertEquals(NexaCommand.OpenApp("google maps"), parse("abre o google maps"))
@@ -982,5 +982,152 @@ class CommandParserTest {
         })
         assertEquals(options.size, NexaTeachOptions.filter(options, "").size)
         assertTrue(NexaTeachOptions.filter(options, "xyzzy inexistente").isEmpty())
+    }
+
+    // ------------------------------------------------------------- YouTube
+
+    @Test
+    fun youtubeReproducaoEControle() {
+        fun yt(phrase: String) = parse(phrase) as NexaCommand.YoutubeAction
+        assertEquals(NexaYoutube.OPEN, yt("abre o youtube").action)
+        assertEquals(NexaYoutube.PLAY, yt("reproduz o vídeo").action)
+        assertEquals(NexaYoutube.PAUSE, yt("pausa o vídeo").action)
+        assertEquals(NexaYoutube.PAUSE, yt("pausa no youtube").action)
+        assertEquals(NexaYoutube.PLAY, yt("continua o vídeo").action)
+        assertEquals(NexaYoutube.NEXT, yt("próximo vídeo").action)
+        assertEquals(NexaYoutube.PREVIOUS, yt("vídeo anterior").action)
+        assertEquals(NexaYoutube.RESTART, yt("reinicia o vídeo").action)
+        assertEquals(NexaYoutube.RESTART, yt("reproduz o vídeo do início").action)
+        assertEquals(10, yt("avança o vídeo 10 segundos").amount)
+        assertEquals(30, yt("avança o vídeo 30 segundos").amount)
+        assertEquals(10, yt("volta o vídeo 10 segundos").amount)
+        assertEquals(30, yt("volta o vídeo 30 segundos").amount)
+        assertEquals(NexaYoutube.FULLSCREEN_ON, yt("ativa a tela cheia do vídeo").action)
+        assertEquals(NexaYoutube.FULLSCREEN_OFF, yt("sai da tela cheia do vídeo").action)
+        assertEquals(NexaYoutube.VOLUME_UP, yt("aumenta o volume do youtube").action)
+        assertEquals(NexaYoutube.VOLUME_DOWN, yt("diminui o volume do vídeo").action)
+        assertEquals(NexaYoutube.MUTE, yt("silencia o vídeo").action)
+        assertEquals(NexaYoutube.UNMUTE, yt("ativa o som do vídeo").action)
+        assertEquals(NexaYoutube.SPEED_UP, yt("aumenta a velocidade do vídeo").action)
+        assertEquals(NexaYoutube.SPEED_DOWN, yt("diminui a velocidade do vídeo").action)
+        assertEquals(NexaYoutube.SPEED_NORMAL, yt("velocidade normal do vídeo").action)
+    }
+
+    @Test
+    fun youtubeBuscaENavegacao() {
+        // Caso real do Fernando.
+        assertEquals(
+            NexaCommand.YoutubeSearch("gusttavo lima"),
+            parse("procura no youtube Gusttavo Lima")
+        )
+        assertEquals(
+            NexaCommand.YoutubeSearch("gusttavo lima"),
+            parse("buscar Gusttavo Lima no youtube")
+        )
+        val music = parse("buscar música Gusttavo Lima no youtube")
+            as NexaCommand.YoutubeAction
+        assertEquals("music", music.detail)
+        val channel = parse("buscar canais de culinária no youtube")
+            as NexaCommand.YoutubeAction
+        assertEquals("channel", channel.detail)
+        val tutorial = parse("pesquisar tutoriais de violão no youtube")
+            as NexaCommand.YoutubeSearch
+        assertEquals("tutorial violao", tutorial.query)
+        val recent = parse("pesquisar vídeos recentes sobre futebol no youtube")
+            as NexaCommand.YoutubeAction
+        assertEquals("recent", recent.detail)
+        assertEquals("futebol", recent.query)
+        fun nav(phrase: String) =
+            (parse(phrase) as NexaCommand.YoutubeAction).query
+        assertEquals("shorts", nav("abre os shorts"))
+        assertEquals("subscriptions", nav("abre as inscrições do youtube"))
+        assertEquals("history", nav("abre o histórico do youtube"))
+        assertEquals("library", nav("abre a biblioteca do youtube"))
+        assertEquals("playlists", nav("abre as playlists do youtube"))
+        assertEquals("liked", nav("abre os vídeos curtidos"))
+        assertEquals("downloads", nav("abre os downloads do youtube"))
+        assertEquals("home", nav("abre a página inicial do youtube"))
+        assertEquals("my_channel", nav("abre meu canal no youtube"))
+        assertTrue(NexaYoutube.navigationUrl("shorts")!!.endsWith("/shorts"))
+        assertTrue(NexaYoutube.searchUrl("a b").contains("a+b"))
+    }
+
+    @Test
+    fun youtubeMusicaEOutros() {
+        fun yt(phrase: String) = parse(phrase) as NexaCommand.YoutubeAction
+        assertEquals("gusttavo lima", yt("toca Gusttavo Lima no youtube").query)
+        assertEquals("music", yt("toca o álbum acústico no youtube").detail)
+        assertEquals(
+            "musicas relaxantes",
+            yt("toca músicas relaxantes no youtube").query
+        )
+        assertEquals(
+            "musica para dormir",
+            yt("toca música para dormir no youtube").query
+        )
+        assertEquals(
+            "musica para estudar",
+            yt("toca música para estudar no youtube").query
+        )
+        assertEquals(NexaYoutube.NEXT, yt("próxima música no youtube").action)
+        assertEquals(NexaYoutube.REPEAT, yt("repetir música no youtube").action)
+        assertEquals(
+            NexaYoutube.SHUFFLE,
+            yt("ativa a reprodução aleatória no youtube").action
+        )
+        assertEquals(NexaYoutube.SUBSCRIBE, yt("inscreve no canal").action)
+        assertEquals(NexaYoutube.LIKE, yt("curte o vídeo").action)
+        assertEquals(NexaYoutube.DISLIKE, yt("descurte o vídeo").action)
+        assertEquals(
+            NexaYoutube.SAVE_FAVORITE,
+            yt("adiciona o vídeo aos favoritos").action
+        )
+        assertEquals(NexaYoutube.SHARE, yt("compartilha o vídeo").action)
+        assertEquals(
+            NexaYoutube.CAPTIONS_ON,
+            yt("ativa as legendas do vídeo").action
+        )
+        assertEquals(
+            NexaYoutube.CAPTIONS_OFF,
+            yt("desativa as legendas do vídeo").action
+        )
+        assertEquals(
+            NexaYoutube.DESCRIPTION,
+            yt("mostra a descrição do vídeo").action
+        )
+        assertEquals(
+            NexaYoutube.AMBIENT_MODE,
+            yt("ativa o modo ambiente do vídeo").action
+        )
+        assertEquals(
+            NexaYoutube.OPEN_FIRST_RESULT,
+            yt("abre o primeiro resultado").action
+        )
+        // Biblioteca: categoria YouTube completa e frases reconhecidas.
+        val youtube = NexaCommandLibrary.categories.first { it.title == "YouTube" }
+        val commands = youtube.subcategories.flatMap { it.commands }
+        assertTrue(commands.size >= 55)
+        for (command in commands) {
+            val phrase = command.phrase ?: continue
+            if (command.template) continue
+            assertTrue(
+                "frase da biblioteca não reconhecida: $phrase",
+                parse(phrase) !is NexaCommand.Unknown
+            )
+        }
+    }
+
+    @Test
+    fun youtubeNaoRoubaTvNemMusicaLocal() {
+        assertTrue(parse("pausa") is NexaCommand.TvPause)
+        assertTrue(parse("continua") is NexaCommand.TvPlay)
+        assertTrue(parse("aumenta o volume") is NexaCommand.TvVolumeUp)
+        assertTrue(parse("diminui o volume") is NexaCommand.TvVolumeDown)
+        assertEquals(NexaCommand.TvOpenApp("youtube"), parse("abre o youtube na tv"))
+        assertTrue(parse("pausa o vídeo na tv") is NexaCommand.TvPause)
+        assertTrue(parse("toca música") is NexaCommand.PlayMusic)
+        assertTrue(parse("toca Gusttavo Lima") is NexaCommand.PlayMusic)
+        assertTrue(parse("pausa a música") is NexaCommand.MediaControl)
+        assertTrue(parse("próxima música") is NexaCommand.MediaControl)
     }
 }

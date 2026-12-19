@@ -30,7 +30,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.view.KeyEvent
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -48,9 +50,11 @@ import java.util.Locale
  *    notificações, configurações rápidas, captura de tela, bloquear,
  *    dividir tela) via [performGlobalAction].
  *
- * O que ele NÃO faz: não lê o conteúdo da tela
- * (`canRetrieveWindowContent=false` na configuração), não grava nada além
- * do diagnóstico abaixo.
+ * 3. Toca em botões visíveis do YouTube quando um comando de voz pede
+ *    (curtir, legendas, tela cheia...). Para achar o botão ele precisa
+ *    ler os rótulos da tela atual (`canRetrieveWindowContent=true`),
+ *    mas só procura no YouTube, só no momento do comando, e não grava
+ *    nem guarda conteúdo nenhum da tela.
  *
  * Diagnóstico do segurar-volume (aparelho do Fernando: serviços ligados,
  * mas segurar volume não acordava): cada etapa grava horário/resultado nas
@@ -400,8 +404,9 @@ class NexaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Não lemos a tela. Só usamos a troca de janela para o gatilho
-     * "ao abrir aplicativo" (nome do pacote, sem conteúdo).
+     * Eventos só servem ao gatilho "ao abrir aplicativo" (nome do
+     * pacote). A leitura de rótulos da tela acontece apenas quando um
+     * comando do YouTube pede um botão (ver [clickYoutubeSequence]).
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -884,6 +889,138 @@ class NexaAccessibilityService : AccessibilityService() {
      */
     fun performDelayed(action: String, delayMs: Long) {
         mainHandler.postDelayed({ perform(action) }, delayMs)
+    }
+
+    // ------------------------------------------- botões do YouTube na tela
+
+    /**
+     * Toca, em sequência, nos botões de [sequence] (cada passo é uma
+     * lista de rótulos alternativos) na tela atual do YouTube.
+     * [onResult] recebe true só se TODOS os passos acharam e tocaram
+     * um botão; false se o YouTube não estiver em primeiro plano ou
+     * algum botão não estiver visível — quem chama responde com
+     * honestidade, sem fingir que fez. Nada da tela é gravado.
+     */
+    fun clickYoutubeSequence(
+        sequence: List<List<String>>,
+        onResult: (Boolean) -> Unit
+    ) {
+        if (sequence.isEmpty()) {
+            onResult(false)
+            return
+        }
+        clickYoutubeStep(sequence, 0, onResult)
+    }
+
+    private fun clickYoutubeStep(
+        sequence: List<List<String>>,
+        index: Int,
+        onResult: (Boolean) -> Unit
+    ) {
+        if (index >= sequence.size) {
+            onResult(true)
+            return
+        }
+        val clicked = try {
+            val root = rootInActiveWindow
+            root != null &&
+                root.packageName?.toString() == NexaYoutube.PACKAGE &&
+                clickNodeWithLabel(root, sequence[index])
+        } catch (_: Exception) {
+            false
+        }
+        if (!clicked) {
+            onResult(false)
+            return
+        }
+        // Menu aberto pelo toque anterior precisa de um respiro para
+        // desenhar antes de procurar o próximo botão.
+        mainHandler.postDelayed(
+            { clickYoutubeStep(sequence, index + 1, onResult) }, 650L
+        )
+    }
+
+    /** Abre o primeiro resultado de vídeo visível na busca do YouTube. */
+    fun clickYoutubeFirstResult(onResult: (Boolean) -> Unit) {
+        val clicked = try {
+            val root = rootInActiveWindow
+            if (root == null ||
+                root.packageName?.toString() != NexaYoutube.PACKAGE
+            ) {
+                false
+            } else {
+                val candidates = mutableListOf<AccessibilityNodeInfo>()
+                collectNodes(root) { node ->
+                    val label = nodeLabel(node)
+                    val looksLikeVideo = label.contains("visualizac") ||
+                        label.contains("views") ||
+                        Regex("""\b\d{1,2}:\d{2}(:\d{2})?\b""").containsMatchIn(label)
+                    if (looksLikeVideo) clickableSelfOrParent(node)?.let {
+                        candidates.add(it)
+                    }
+                }
+                // O resultado mais alto da tela, abaixo da barra de busca.
+                val bounds = Rect()
+                val best = candidates.minByOrNull { node ->
+                    node.getBoundsInScreen(bounds)
+                    if (bounds.height() < 80) Int.MAX_VALUE else bounds.top
+                }
+                best?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+        } catch (_: Exception) {
+            false
+        }
+        onResult(clicked)
+    }
+
+    private fun clickNodeWithLabel(
+        root: AccessibilityNodeInfo,
+        alternatives: List<String>
+    ): Boolean {
+        var found: AccessibilityNodeInfo? = null
+        collectNodes(root) { node ->
+            if (found == null) {
+                val label = nodeLabel(node)
+                if (label.isNotBlank() && alternatives.any { wanted ->
+                        label == wanted || label.contains(wanted)
+                    }
+                ) {
+                    found = clickableSelfOrParent(node)
+                }
+            }
+        }
+        return found?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun nodeLabel(node: AccessibilityNodeInfo): String =
+        CommandParser.normalize(
+            listOfNotNull(
+                node.text?.toString(),
+                node.contentDescription?.toString()
+            ).joinToString(" ")
+        )
+
+    private fun clickableSelfOrParent(
+        node: AccessibilityNodeInfo
+    ): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth < 6) {
+            if (current.isClickable && current.isEnabled) return current
+            current = current.parent
+            depth++
+        }
+        return null
+    }
+
+    private fun collectNodes(
+        node: AccessibilityNodeInfo,
+        visit: (AccessibilityNodeInfo) -> Unit
+    ) {
+        visit(node)
+        for (i in 0 until node.childCount) {
+            node.getChild(i)?.let { collectNodes(it, visit) }
+        }
     }
 }
 

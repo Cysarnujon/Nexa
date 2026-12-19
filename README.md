@@ -123,6 +123,15 @@ Responde na tela e em voz (TTS em pt-BR).
   app fechado (faixa inferior executa) e reagenda após reiniciar.
   Horário exato no Android 12+ pede a permissão "alarmes e lembretes"
   (botão na aba); sem ela, roda numa janela de até 10 minutos.
+- ✅ **YouTube no celular**: abrir, buscar (música, canais, tutoriais,
+  recentes), navegar (Shorts, inscrições, histórico, biblioteca,
+  playlists, curtidos, downloads, meu canal) por deep link; reproduzir/
+  pausar/próximo/anterior/avançar/voltar/reiniciar e volume por teclas
+  de mídia; tela cheia, legendas, curtir/descurtir, inscrever-se,
+  salvar nos favoritos, compartilhar, descrição, velocidade, repetir/
+  aleatório e modo ambiente tocando no botão visível via
+  acessibilidade — se o botão não estiver na tela, ele diz, não finge.
+  "Pausa"/"aumenta o volume" sozinhos continuam sendo da TV.
 - ✅ **Biblioteca de comandos** no menu lateral esquerdo (☰): Android
   (todas as subcategorias do catálogo), TV, YouTube, WhatsApp,
   Navegador e Apps (com os aplicativos instalados, dinâmicos). Cada
@@ -268,8 +277,10 @@ estado de cada serviço e abrir as telas certas do Android:
 1. **Ligar acessibilidade** → na lista de serviços instalados, toque em
    **Nexa** e ligue (o Android pede uma confirmação). Libera segurar
    volume para acordar o Nexa e os comandos de voltar/home/recentes/
-   painel/captura/bloquear/dividir tela. O Nexa não lê o conteúdo da
-   tela (`canRetrieveWindowContent=false`).
+   painel/captura/bloquear/dividir tela e os botões do YouTube
+   (curtir, legendas, tela cheia...). Para achar esses botões ele lê
+   os rótulos da tela atual só no momento do comando
+   (`canRetrieveWindowContent=true`) e não guarda nada.
 2. **Acesso a notificações** → ligue o **Nexa** na lista. Libera ler,
    limpar e abrir notificações por voz. O conteúdo é falado na hora e
    **nada fica gravado** no aparelho.

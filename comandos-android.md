@@ -173,7 +173,7 @@ Legenda:
 | --- | --- |
 | Abrir telas de configurações por Intent | ✅ usado em vários comandos |
 | Serviços em segundo plano | ✅ parcial | Segurar volume acorda o Nexa com a tela ligada (acessibilidade); palavra de ativação local/offline (sherpa-onnx) opcional, desligada por padrão |
-| Accessibility Service | ✅ | Segurar volume, voltar/home/recentes, painel, captura, bloquear, dividir tela. Não lê o conteúdo da tela |
+| Accessibility Service | ✅ | Segurar volume, voltar/home/recentes, painel, captura, bloquear, dividir tela. Lê rótulos de botões só p/ comandos do YouTube, sem gravar |
 | Notification Listener | ✅ | Ler/limpar/abrir notificações, sem gravar nada |
 | WorkManager / AlarmManager | ✅ AlarmManager nas rotinas agendadas; alarme/timer usam o relógio do sistema |
 | Informações do sistema | ✅ "informações do aparelho" |
@@ -255,3 +255,17 @@ nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
   Shelly/WLED + descoberta mDNS na rede local.
 - ✅ Sugestões proativas (só sugestão, nunca executa sozinho).
 - ⏳ IA gratuita opcional continua fora, por decisão anterior.
+
+
+## 17. YouTube no celular
+
+| Comando | Estado | Observação |
+| --- | --- | --- |
+| Abrir / buscar / navegar (Shorts, inscrições, histórico, biblioteca, playlists, curtidos, downloads, meu canal) | ✅ | Deep link no app; sem o app, navegador |
+| Buscar música/canais/tutoriais/recentes | ✅ | Filtro da busca do YouTube |
+| Tocar música/artista/álbum/playlist, relaxante/dormir/estudar | ✅ | Busca no YouTube (sem "no youtube" toca arquivo do aparelho) |
+| Reproduzir/pausar/continuar/próximo/anterior/reiniciar | ✅ | Tecla de mídia; "pausa" sozinho continua TV |
+| Avançar/voltar 10s/30s | ✅ | Tecla de mídia (~10 s por toque) |
+| Volume do vídeo, silenciar/ativar som | ✅ | Fluxo de mídia do celular |
+| Tela cheia, legendas, curtir/descurtir, inscrever-se, favoritos, compartilhar, descrição | 🔐 | Acessibilidade toca no botão visível; se não estiver na tela, avisa |
+| Velocidade, repetir/aleatório, modo ambiente, primeiro resultado | 🔐 | Depende da tela/menu atual do YouTube |

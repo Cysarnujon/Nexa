@@ -63,6 +63,16 @@ sealed class NexaCommand {
     data class SetTimer(val seconds: Int, val label: String?) : NexaCommand()
     data class WebSearch(val query: String) : NexaCommand()
     data class YoutubeSearch(val query: String) : NexaCommand()
+    // YouTube no celular (ver NexaYoutube): action é uma das constantes
+    // NexaYoutube.*; query = termo/destino; amount = segundos de
+    // avanço/retrocesso ou passos de volume, quando houver.
+    data class YoutubeAction(
+        val action: String,
+        val query: String? = null,
+        val amount: Int? = null,
+        /** Filtro de busca: channel|playlist|recent|music. */
+        val detail: String? = null
+    ) : NexaCommand()
     // Celular / Android (v2). Volume sem qualificador continua sendo TV por
     // compatibilidade; celular exige "do celular/da mídia/do toque" etc.
     data class PhoneVolume(val stream: String, val deltaSteps: Int?, val setPercent: Int?) : NexaCommand()
@@ -184,6 +194,10 @@ object CommandParser {
         parseMemoryAndLearning(text)?.let { return it }
         parseVoiceControl(text)?.let { return it }
         parseAppsExtra(text, raw)?.let { return it }
+        // YouTube antes de música/celular/busca/TV: "pausa o vídeo" e
+        // "toca X no youtube" são do YouTube; sem contexto de
+        // youtube/vídeo ele não rouba nada ("pausa" continua TV).
+        parseYoutube(text, raw)?.let { return it }
         parseMusic(text)?.let { return it }
         parseContextRef(text)?.let { return it }
         parseRoutine(text)?.let { return it }
@@ -595,6 +609,298 @@ object CommandParser {
         if (domain != null) return NexaCommand.OpenSite(domain.groupValues[1])
         return null
     }
+
+    // ------------------------------------------------------------- YouTube
+
+    /**
+     * Comandos do YouTube no celular. Exige contexto inequívoco
+     * ("youtube", "vídeo", "shorts", "canal" com verbo próprio...):
+     * "pausa"/"aumenta o volume" sozinhos continuam TV, "toca música"
+     * sem "no youtube" continua arquivo do aparelho e qualquer frase
+     * "na tv" continua sendo da TV.
+     */
+    private fun parseYoutube(text: String, raw: String): NexaCommand? {
+        val tokens = text.split(' ')
+        if ("tv" in tokens || "televisao" in tokens) return null
+        fun act(action: String, query: String? = null, amount: Int? = null) =
+            NexaCommand.YoutubeAction(action, query, amount)
+        fun has(vararg words: String) = words.any { it in tokens }
+        val yt = "youtube" in tokens
+        val video = has("video", "videos")
+        // Frase sem o contexto, para casar o verbo/objeto.
+        val core = tokens.filter { it != "youtube" }
+            .joinToString(" ")
+            .replace(" no ", " ").replace(" do ", " ").replace(" de ", " ")
+            .replace(Regex("\\s+"), " ").trim()
+            .removeSuffix(" no").removeSuffix(" do").trim()
+
+        // Abrir o app / navegação por deep link.
+        if (text in setOf(
+                "abre o youtube", "abrir o youtube", "abre youtube",
+                "abrir youtube", "entra no youtube", "entrar no youtube"
+            )
+        ) return act(NexaYoutube.OPEN)
+        val navigation = listOf(
+            listOf("shorts") to "shorts",
+            listOf("inscricoes", "minhas inscricoes") to "subscriptions",
+            listOf("historico") to "history",
+            listOf("biblioteca") to "library",
+            listOf("playlists", "minhas playlists", "listas de reproducao") to "playlists",
+            listOf("videos curtidos", "curtidos", "meus curtidos") to "liked",
+            listOf("downloads", "videos baixados", "baixados") to "downloads",
+            listOf("meu canal", "minha pagina", "meu perfil") to "my_channel",
+            listOf("pagina inicial", "tela inicial", "inicio") to "home"
+        )
+        val navVerb = tokens.first() in setOf(
+            "abre", "abrir", "abra", "mostra", "mostrar", "vai", "ir", "entra", "entrar"
+        )
+        if (navVerb) {
+            for ((names, target) in navigation) {
+                val mentioned = names.any { name ->
+                    text.contains(name) &&
+                        // "abre a biblioteca/histórico/início" sem youtube é
+                        // ambíguo; shorts e vídeos curtidos são inequívocos.
+                        (yt || name in setOf("shorts", "videos curtidos"))
+                }
+                if (mentioned) return act(NexaYoutube.NAVIGATE, target)
+            }
+        }
+
+        // Busca: "procura no youtube X", "buscar X no youtube" e
+        // variantes da lista (música, vídeos sobre, canais, tutoriais,
+        // recentes). Sem termo = pergunta do executor (Unknown aqui
+        // preserva o comportamento de "pesquisa no youtube").
+        parseYoutubeSearch(text, raw)?.let { return it }
+
+        // Tocar música/artista/álbum/playlist NO YouTube (sem youtube é
+        // arquivo do aparelho, resolvido em parseMusic).
+        if (yt) {
+            Regex("""^(?:toca|tocar|reproduz|reproduzir|poe|coloca|ouvir|escutar) (.+)$""")
+                .matchEntire(core)?.let { match ->
+                    var query = match.groupValues[1].trim()
+                        .removeSuffix(" pra tocar").trim()
+                    val mood = when {
+                        query.contains("relaxante") -> "musicas relaxantes"
+                        query.contains("dormir") -> "musica para dormir"
+                        query.contains("estudar") -> "musica para estudar"
+                        else -> null
+                    }
+                    if (mood != null) return NexaCommand.YoutubeAction(NexaYoutube.SEARCH, mood, null, "music")
+                    query = query
+                        .removePrefix("a musica ").removePrefix("uma musica ")
+                        .removePrefix("musica ").removePrefix("musicas de ")
+                        .removePrefix("musicas do ").removePrefix("musicas da ")
+                        .removePrefix("o artista ").removePrefix("artista ")
+                        .removePrefix("o album ").removePrefix("album ")
+                        .removePrefix("a playlist ").removePrefix("playlist ")
+                        .removePrefix("de ").removePrefix("do ").removePrefix("da ")
+                        .trim()
+                    if (query.isNotBlank() && query !in setOf("video", "musica")) {
+                        return NexaCommand.YoutubeAction(NexaYoutube.SEARCH, query, null, "music")
+                    }
+                }
+            if (core in setOf(
+                    "toca musica relaxante", "toca musicas relaxantes",
+                    "musica relaxante", "musicas relaxantes"
+                )
+            ) return NexaCommand.YoutubeAction(NexaYoutube.SEARCH, "musicas relaxantes", null, "music")
+        }
+
+        // Reprodução: exige youtube/vídeo (ou forma inequívoca).
+        val playbackContext = yt || video
+        if (playbackContext) {
+            val seconds = firstNumber(tokens)
+            when {
+                core in setOf(
+                    "pausa video", "pausar video", "pausa o video",
+                    "pausar o video", "para video", "para o video", "pausa",
+                    "pausar"
+                ) && (video || yt) -> return act(NexaYoutube.PAUSE)
+                core in setOf(
+                    "reproduz video", "reproduzir video", "reproduz o video",
+                    "continua video", "continua o video",
+                    "continuar reproducao", "continua reproducao",
+                    "continua", "continuar", "da play", "play", "retoma",
+                    "retomar"
+                ) -> return act(NexaYoutube.PLAY)
+                core.contains("proximo video") || core.contains("proxima musica") ||
+                    core in setOf("proximo", "passa video", "pula video") ->
+                    return act(NexaYoutube.NEXT)
+                core.contains("video anterior") || core.contains("musica anterior") ||
+                    core in setOf("anterior") ->
+                    return act(NexaYoutube.PREVIOUS)
+                core.contains("inicio") || core.contains("comeco") ||
+                    core.contains("reinicia") || core.contains("recomeca") ->
+                    return act(NexaYoutube.RESTART)
+                core.startsWith("avanca") || core.startsWith("avancar") ||
+                    core.contains("adianta") ->
+                    return act(NexaYoutube.FORWARD, amount = seconds ?: 10)
+                core.startsWith("volta") || core.startsWith("voltar") ||
+                    core.contains("retrocede") || core.contains("retroceder") ->
+                    return act(NexaYoutube.BACKWARD, amount = seconds ?: 10)
+            }
+        }
+
+        // Volume do vídeo/youtube = fluxo de mídia do celular.
+        if ((yt || video) && has("volume", "som")) {
+            val steps = (firstNumber(tokens) ?: 1).coerceIn(1, 20)
+            return when {
+                has("silencia", "silenciar", "mudo", "cala") -> act(NexaYoutube.MUTE)
+                core.contains("ativa o som") || core.contains("tira do mudo") ||
+                    core.contains("volta o som") -> act(NexaYoutube.UNMUTE)
+                has("aumenta", "aumentar", "sobe", "subir") ||
+                    core.contains("mais alto") ->
+                    act(NexaYoutube.VOLUME_UP, amount = steps)
+                has("diminui", "diminuir", "abaixa", "abaixar", "baixa") ||
+                    core.contains("mais baixo") ->
+                    act(NexaYoutube.VOLUME_DOWN, amount = steps)
+                else -> null
+            }
+        }
+        if ((yt || video) && (core.startsWith("silencia") || core == "silenciar")) {
+            return act(NexaYoutube.MUTE)
+        }
+        if ((yt || video) && (core.contains("ativa o som") || core.contains("tira do mudo"))) {
+            return act(NexaYoutube.UNMUTE)
+        }
+
+        // Velocidade (botão na tela do vídeo).
+        if (has("velocidade") && (yt || video || core.contains("reproducao"))) {
+            return when {
+                has("normal") -> act(NexaYoutube.SPEED_NORMAL)
+                has("aumenta", "aumentar", "mais", "rapido", "rapida") ->
+                    act(NexaYoutube.SPEED_UP)
+                has("diminui", "diminuir", "menos", "devagar", "lento", "lenta") ->
+                    act(NexaYoutube.SPEED_DOWN)
+                else -> null
+            }
+        }
+
+        // Tela cheia / legendas / descrição / modo ambiente.
+        if (core.contains("tela cheia") && (yt || video || core.contains("ativa") ||
+                core.contains("sai") || core.contains("coloca") || core.contains("poe"))
+        ) {
+            return if (core.contains("sai") || core.contains("sair") ||
+                core.contains("desativa") || core.contains("fecha")
+            ) act(NexaYoutube.FULLSCREEN_OFF) else act(NexaYoutube.FULLSCREEN_ON)
+        }
+        if (has("legendas", "legenda") && (yt || video)) {
+            return if (has("desativa", "desativar", "tira", "tirar", "desliga", "remove")) {
+                act(NexaYoutube.CAPTIONS_OFF)
+            } else {
+                act(NexaYoutube.CAPTIONS_ON)
+            }
+        }
+        if (core.contains("modo ambiente") && (yt || video)) {
+            return act(NexaYoutube.AMBIENT_MODE)
+        }
+        if (core.contains("descricao") && (yt || video)) {
+            return act(NexaYoutube.DESCRIPTION)
+        }
+
+        // Primeiro resultado da busca (botão na tela de resultados).
+        if (core.contains("primeiro resultado") || core.contains("primeiro video")) {
+            return act(NexaYoutube.OPEN_FIRST_RESULT)
+        }
+
+        // Repetir / aleatório (playlist tocando).
+        if ((yt || video || core.contains("playlist") || core.contains("musica")) &&
+            (core.contains("repetir") || core.contains("repete"))
+        ) return act(NexaYoutube.REPEAT)
+        if ((yt || video || core.contains("playlist") || core.contains("musica")) &&
+            (core.contains("aleatorio") || core.contains("aleatoria") ||
+                core.contains("embaralha"))
+        ) return act(NexaYoutube.SHUFFLE)
+
+        // Canal/vídeo: inscrever, curtir, salvar, compartilhar.
+        if (core.contains("inscrev") && (yt || core.contains("canal"))) {
+            return act(NexaYoutube.SUBSCRIBE)
+        }
+        if ((core.contains("descurte") || core.contains("descurtir") ||
+                core.contains("nao gostei")) && (yt || video)
+        ) return act(NexaYoutube.DISLIKE)
+        if ((core.contains("curte") || core.contains("curtir") ||
+                core.contains("gostei")) && (yt || video)
+        ) return act(NexaYoutube.LIKE)
+        if ((core.contains("favorito") || core.contains("assistir mais tarde")) &&
+            (yt || video)
+        ) return act(NexaYoutube.SAVE_FAVORITE)
+        if (core.contains("compartilha") && (yt || video)) {
+            return act(NexaYoutube.SHARE)
+        }
+        return null
+    }
+
+    /** Busca no YouTube com as variantes da lista do Fernando. */
+    private fun parseYoutubeSearch(text: String, raw: String): NexaCommand? {
+        val tokens = text.split(' ')
+        val verbs = setOf(
+            "pesquisa", "pesquisar", "pesquise", "procura", "procurar",
+            "procure", "busca", "buscar", "busque"
+        )
+        if (tokens[0] !in verbs) return null
+        var rest = tokens.drop(1)
+        var youtube = false
+        when {
+            rest.size >= 2 && rest[0] == "no" && rest[1] == "youtube" -> {
+                youtube = true; rest = rest.drop(2)
+            }
+            rest.size >= 2 && rest[rest.size - 2] == "no" &&
+                rest.last() == "youtube" -> {
+                youtube = true; rest = rest.dropLast(2)
+            }
+        }
+        if (!youtube) return null
+        rest = stripLeadingWords(rest, setOf("por"))
+        if (rest.isEmpty()) return NexaCommand.Unknown(raw)
+        var query = rest.joinToString(" ")
+        var filter: String? = null
+        when {
+            query.startsWith("musica ") || query.startsWith("musicas ") -> {
+                filter = "music"
+                query = query.removePrefix("musicas ").removePrefix("musica ")
+                    .removePrefix("de ").removePrefix("do ").removePrefix("da ")
+            }
+            query.startsWith("videos sobre ") || query.startsWith("video sobre ") -> {
+                query = query.removePrefix("videos sobre ")
+                    .removePrefix("video sobre ")
+            }
+            query.startsWith("videos recentes sobre ") ||
+                query.startsWith("video recente sobre ") ||
+                query.startsWith("recentes sobre ") -> {
+                filter = "recent"
+                query = query.removePrefix("videos recentes sobre ")
+                    .removePrefix("video recente sobre ")
+                    .removePrefix("recentes sobre ")
+            }
+            query.startsWith("canais ") || query.startsWith("canal ") -> {
+                filter = "channel"
+                query = query.removePrefix("canais ").removePrefix("canal ")
+                    .removePrefix("de ").removePrefix("do ").removePrefix("da ")
+            }
+            query.startsWith("tutoriais de ") || query.startsWith("tutorial de ") ||
+                query.startsWith("tutoriais ") || query.startsWith("tutorial ") -> {
+                query = "tutorial " + query
+                    .removePrefix("tutoriais de ").removePrefix("tutorial de ")
+                    .removePrefix("tutoriais ").removePrefix("tutorial ")
+            }
+            query.startsWith("playlists ") || query.startsWith("playlist ") -> {
+                filter = "playlist"
+                query = query.removePrefix("playlists ").removePrefix("playlist ")
+                    .removePrefix("de ").removePrefix("do ").removePrefix("da ")
+            }
+        }
+        query = query.trim()
+        if (query.isEmpty()) return NexaCommand.Unknown(raw)
+        // Busca comum mantém o comando antigo (compatibilidade/testes);
+        // variantes com filtro usam YoutubeAction.
+        return if (filter == null) {
+            NexaCommand.YoutubeSearch(query)
+        } else {
+            NexaCommand.YoutubeAction(NexaYoutube.SEARCH, query, null, filter)
+        }
+    }
+
 
     private fun parseMusic(text: String): NexaCommand? {
         // Música na TV é app da TV, não arquivo do aparelho.
