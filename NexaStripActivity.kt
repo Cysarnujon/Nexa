@@ -128,7 +128,7 @@ class NexaStripActivity : MainActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = NexaUi.roundedBg(
-                this,
+                this@NexaStripActivity,
                 NexaUi.COLOR_SURFACE,
                 24,
                 NexaUi.COLOR_BORDER,
