@@ -275,6 +275,7 @@ class NexaStripActivity : MainActivity() {
             // fica um pouco mais e some, sem prender a faixa aberta.
             if (text.startsWith("Conectando na TV") ||
                 text.startsWith("Pensando com a IA") ||
+                text.startsWith("Automatizando") ||
                 text.startsWith("Preciso da permissão de localização")
             ) return
             scheduleAutoFinish(4_500)

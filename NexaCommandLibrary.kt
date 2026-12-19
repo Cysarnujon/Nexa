@@ -512,6 +512,41 @@ object NexaCommandLibrary {
             )
         ),
         NexaLibraryCategory(
+            "Assistente padrão", "🎙️",
+            listOf(
+                NexaLibrarySubcategory(
+                    "Gesto/botão do sistema abre a faixa",
+                    listOf(
+                        lock(
+                            "Virar assistente padrão",
+                            "abre o assistente padrão",
+                            "Abre a tela do sistema para escolher o Nexa " +
+                                "(Apps padrão → App de assistência digital " +
+                                "→ Nexa); também há botão na aba " +
+                                "Acessibilidade, seção “Assistente padrão " +
+                                "do Android”. Quem escolhe é você; sem " +
+                                "root o Nexa não se impõe"
+                        ),
+                        blocked(
+                            "Forçar assistente padrão sem escolher",
+                            null,
+                            "O Android não permite: só você escolhe na tela " +
+                                "do sistema. Depois de escolhido, o " +
+                                "gesto/botão de assistente abre a faixa já " +
+                                "ouvindo, inclusive com a tela bloqueada"
+                        ),
+                        ok(
+                            "Sem ser padrão, tudo continua",
+                            "que horas são",
+                            "Bolinha flutuante, palavra “Nexa”, segurar " +
+                                "volume, widget e tile abrem a mesma faixa " +
+                                "mesmo se outro assistente for o padrão"
+                        )
+                    )
+                )
+            )
+        ),
+        NexaLibraryCategory(
             "Apps", "🧩",
             listOf(
                 NexaLibrarySubcategory(

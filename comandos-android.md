@@ -310,3 +310,23 @@ acessível, a tarefa para e avisa (não finge). Caminho gravado é de um
 app só, só cliques (texto digitado não é gravado) e no máximo 40
 toques. Sem acessibilidade, o Nexa abre o app preenchido e diz o
 toque que falta.
+
+## 20. Assistente padrão do Android
+
+O Nexa se declara candidato a app de assistência digital
+(VoiceInteractionService + sessão + RecognitionService que delega
+ao reconhecedor do sistema). Escolhido como padrão, o gesto/botão
+de assistente do aparelho abre a mesma faixa já ouvindo, inclusive
+com a tela bloqueada; `ACTION_ASSIST` também cai na faixa.
+
+| Tarefa | Exemplo | Como faz |
+| --- | --- | --- |
+| Escolher o Nexa como assistente | "abre o assistente padrão" / botão na aba Acessibilidade | 🔐 Abre a tela do sistema (pedido de papel no Android 10+, Apps padrão/entrada de voz nos anteriores); quem escolhe é o Fernando |
+| Forçar padrão sem escolher | — | ⛔ O Android não permite sem root; nenhum app se impõe |
+| Acordar pelo gesto/botão do sistema | deslizar do canto / segurar botão (fabricante define) | 🔐 Só depois de escolhido como padrão; abre a faixa já ouvindo |
+| Sem ser padrão | bolinha, palavra "Nexa", segurar volume, widget, tile | ✅ Continuam iguais, mesma faixa |
+
+Estado na aba Acessibilidade, seção "Assistente padrão do
+Android": ✅ Sim ou ⚪ Não (com o assistente atual, quando o
+sistema informa). Reconhecimento de voz continua sendo o do
+sistema (delegação, sem ASR próprio e sem laço consigo mesmo).

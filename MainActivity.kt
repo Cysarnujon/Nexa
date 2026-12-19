@@ -171,6 +171,7 @@ open class MainActivity : AppCompatActivity() {
     private var suggestionsContainer: LinearLayout? = null
     private var smartHomeContainer: LinearLayout? = null
     private var wakeWordStatusView: TextView? = null
+    private var assistantStatusView: TextView? = null
     private var aiStatusView: TextView? = null
     private var aiKeyInput: EditText? = null
     private var aiSwitch: Switch? = null
@@ -1059,6 +1060,36 @@ open class MainActivity : AppCompatActivity() {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
         ).apply { leftMargin = dp(10) })
         accessCard.addView(automationButtonsRow)
+
+        // Assistente padrão do Android: gesto/botão do sistema abre a
+        // mesma faixa já ouvindo. Quem escolhe é o Fernando na tela
+        // do sistema; sem root nenhum app se impõe como padrão.
+        accessCard.addView(label(
+            "🎙️ Assistente padrão do Android", 17f, COLOR_TEXT, bold = true
+        ).apply { setPadding(0, dp(20), 0, dp(6)) })
+        accessCard.addView(label(
+            "Se o Nexa for o app de assistência digital padrão, o " +
+                "gesto/botão de assistente do aparelho (deslizar do " +
+                "canto, segurar o botão inicial ou o de energia — " +
+                "depende do fabricante), inclusive com a tela " +
+                "bloqueada, abre a mesma faixa inferior já ouvindo, " +
+                "igual à bolinha flutuante. Quem escolhe é você, na " +
+                "tela do sistema: Configurações → Apps → Apps padrão " +
+                "→ App de assistência digital → Nexa. Sem root eu não " +
+                "consigo me colocar como padrão sozinho — o botão " +
+                "abaixo só abre a tela certa. E se eu não for o " +
+                "padrão, nada quebra: bolinha, palavra “Nexa”, " +
+                "segurar volume, widget e tile continuam iguais.",
+            13f, COLOR_MUTED
+        ))
+        val (assistantRow, assistantState) = statusRow("Assistente padrão")
+        assistantStatusView = assistantState
+        accessCard.addView(assistantRow)
+        accessCard.addView(actionButton(
+            "Escolher o Nexa como assistente", accent = true
+        ).apply {
+            setOnClickListener { openAssistantSettings() }
+        }.apply { setPadding(0, dp(10), 0, 0) })
 
         // Palavra de ativação "Nexa" (escuta contínua, desligada por padrão).
         accessCard.addView(label(
@@ -3931,7 +3962,8 @@ open class MainActivity : AppCompatActivity() {
             Triple("📺", "Dispositivos / TV") { drawerGoTab(1) },
             Triple("⚡", "Ações") { showDrawerPane(pane = 2) },
             Triple("🧠", "Memória") { drawerGoTab(5) },
-            Triple("🤖", "IA (Gemini)") { drawerGoTab(2) }
+            Triple("🤖", "IA (Gemini)") { drawerGoTab(2) },
+            Triple("🎙️", "Assistente padrão") { drawerGoTab(2) }
         )
         cards.chunked(2).forEach { rowCards ->
             val row = LinearLayout(this).apply {
@@ -4237,7 +4269,17 @@ open class MainActivity : AppCompatActivity() {
             speechRecognizer = null
             return
         }
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+        // Direto no reconhecedor do sistema (nunca o do próprio
+        // Nexa): se o Nexa for o serviço de reconhecimento padrão,
+        // criar sem componente apontaria para ele mesmo, em laço.
+        val systemRecognizer = NexaAssistant.systemRecognitionComponent(this)
+        speechRecognizer = (
+            if (systemRecognizer != null) {
+                SpeechRecognizer.createSpeechRecognizer(this, systemRecognizer)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(this)
+            }
+            ).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     setListeningUi(true)
@@ -5762,6 +5804,12 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun openSettingsScreen(screen: String) {
+        // Assistente padrão tem rota própria (pedido de papel/apps
+        // padrão/entrada de voz, conforme o Android do aparelho).
+        if (screen == "assistant") {
+            openAssistantSettings()
+            return
+        }
         val (action, spoken) = when (screen) {
             "wifi" -> Settings.ACTION_WIFI_SETTINGS to "configurações de Wi-Fi"
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS to "configurações de Bluetooth"
@@ -5944,6 +5992,17 @@ open class MainActivity : AppCompatActivity() {
         notificationStatusView.text =
             if (notificationsOn) "✅ Ligado" else "⚪ Desligado"
         notificationStatusView.setTextColor(if (notificationsOn) COLOR_ACCENT else COLOR_MUTED)
+        // Assistente padrão relido ao voltar da tela do sistema.
+        assistantStatusView?.let { view ->
+            val isDefault = NexaAssistant.isDefaultAssistant(this)
+            view.text = if (isDefault) {
+                "✅ Sim"
+            } else {
+                val current = NexaAssistant.currentAssistantLabel(this)
+                if (current.isNullOrBlank()) "⚪ Não" else "⚪ Não (atual: $current)"
+            }
+            view.setTextColor(if (isDefault) COLOR_ACCENT else COLOR_MUTED)
+        }
         if (::wakeDiagnosticView.isInitialized) {
             wakeDiagnosticView.text = NexaAccessibilityService.diagnosticText(this)
         }
@@ -5969,6 +6028,37 @@ open class MainActivity : AppCompatActivity() {
         } catch (_: ActivityNotFoundException) {
             respond("Não consegui abrir a tela de acessibilidade neste aparelho.", record = false)
         }
+    }
+
+    /**
+     * Abre a tela do sistema para escolher o assistente padrão.
+     * Quem escolhe é o Fernando — sem root o Nexa não se impõe.
+     */
+    private fun openAssistantSettings() {
+        val route = NexaAssistant.openAssistantSettings(this)
+        respond(
+            when (route) {
+                NexaAssistant.SettingsRoute.ROLE_REQUEST ->
+                    "Abri o pedido do Android: confirme o Nexa como " +
+                        "assistente padrão. Depois o gesto/botão de " +
+                        "assistente do aparelho abre a faixa já ouvindo."
+                NexaAssistant.SettingsRoute.DEFAULT_APPS ->
+                    "Abri os apps padrão. Toque em “App de assistência " +
+                        "digital” e escolha o Nexa."
+                NexaAssistant.SettingsRoute.VOICE_INPUT ->
+                    "Abri a entrada de voz e assistência. Escolha o " +
+                        "Nexa como assistente."
+                NexaAssistant.SettingsRoute.SETTINGS ->
+                    "Abri as Configurações. Vá em Apps → Apps padrão → " +
+                        "App de assistência digital e escolha o Nexa."
+                null ->
+                    "Não consegui abrir a tela de assistente padrão " +
+                        "neste aparelho. Caminho manual: Configurações " +
+                        "→ Apps → Apps padrão → App de assistência " +
+                        "digital → Nexa."
+            },
+            record = false
+        )
     }
 
     private fun openNotificationAccessSettings() {

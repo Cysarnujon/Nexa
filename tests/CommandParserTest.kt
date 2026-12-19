@@ -1337,4 +1337,81 @@ class CommandParserTest {
             )
         }
     }
+
+    @Test
+    fun assistentePadraoRotaEComando() {
+        // Rota da tela do sistema conforme o Android do aparelho.
+        assertEquals(
+            NexaAssistant.SettingsRoute.ROLE_REQUEST,
+            NexaAssistant.settingsRoute(35, roleAvailable = true, roleHeld = false)
+        )
+        assertEquals(
+            NexaAssistant.SettingsRoute.DEFAULT_APPS,
+            NexaAssistant.settingsRoute(35, roleAvailable = true, roleHeld = true)
+        )
+        assertEquals(
+            NexaAssistant.SettingsRoute.DEFAULT_APPS,
+            NexaAssistant.settingsRoute(35, roleAvailable = false, roleHeld = false)
+        )
+        assertEquals(
+            NexaAssistant.SettingsRoute.DEFAULT_APPS,
+            NexaAssistant.settingsRoute(28, roleAvailable = false, roleHeld = false)
+        )
+        assertEquals(
+            NexaAssistant.SettingsRoute.VOICE_INPUT,
+            NexaAssistant.settingsRoute(23, roleAvailable = false, roleHeld = false)
+        )
+        // Assistente atual guardado pelo sistema ("pacote/classe").
+        assertEquals(
+            "com.google.android.googlequicksearchbox",
+            NexaAssistant.assistantPackageFromSetting(
+                "com.google.android.googlequicksearchbox/" +
+                    "com.google.android.voiceinteraction.GsaVoiceInteractionService"
+            )
+        )
+        assertEquals(
+            "com.nexus.nexa",
+            NexaAssistant.assistantPackageFromSetting(
+                "com.nexus.nexa/.NexaVoiceInteractionService"
+            )
+        )
+        assertEquals(null, NexaAssistant.assistantPackageFromSetting(null))
+        assertEquals(null, NexaAssistant.assistantPackageFromSetting(""))
+        assertEquals(null, NexaAssistant.assistantPackageFromSetting("sem-barra"))
+        // Reconhecedor do sistema: nunca o do próprio Nexa (sem laço).
+        assertEquals(
+            1,
+            NexaAssistant.chooseRecognitionIndex(
+                listOf("com.nexus.nexa", "com.google.android.googlequicksearchbox"),
+                "com.nexus.nexa"
+            )
+        )
+        assertEquals(
+            -1,
+            NexaAssistant.chooseRecognitionIndex(
+                listOf("com.nexus.nexa"), "com.nexus.nexa"
+            )
+        )
+        // Comando de voz abre a tela de escolha; pergunta não abre.
+        assertEquals(
+            NexaCommand.OpenSettings("assistant"),
+            parse("abre o assistente padrão")
+        )
+        assertEquals(
+            NexaCommand.OpenSettings("assistant"),
+            parse("vira assistente padrão")
+        )
+        assertTrue(parse("qual é o assistente padrão") is NexaCommand.Unknown)
+        // Biblioteca: frases executáveis da categoria reconhecidas.
+        val category = NexaCommandLibrary.categories
+            .first { it.title == "Assistente padrão" }
+        for (command in category.subcategories.flatMap { it.commands }) {
+            val phrase = command.phrase ?: continue
+            if (command.template) continue
+            assertTrue(
+                "frase da biblioteca não reconhecida: $phrase",
+                parse(phrase) !is NexaCommand.Unknown
+            )
+        }
+    }
 }

@@ -416,6 +416,37 @@ exatamente o que não achou, em vez de fingir que fez. Sem
 acessibilidade ligada, ele abre o aplicativo já preenchido e diz o
 toque que falta para você terminar.
 
+## Assistente padrão do Android
+
+O Nexa pode ser o **app de assistência digital padrão** do aparelho.
+Escolhido como padrão, o gesto/botão de assistente do sistema
+(deslizar do canto, segurar o botão inicial ou o de energia —
+depende do fabricante), inclusive com a tela bloqueada, abre a
+**mesma faixa inferior já ouvindo** da bolinha flutuante, da palavra
+"Nexa" e do segurar-volume. O intent de assistência do Android
+(`ACTION_ASSIST`) também cai na faixa.
+
+Como ativar (quem escolhe é você — sem root nenhum app se impõe
+como padrão):
+
+1. No Nexa: aba **Acessibilidade** → seção **Assistente padrão do
+   Android** → **Escolher o Nexa como assistente** (abre a tela
+   certa do sistema), ou diga **"abre o assistente padrão"**.
+2. Confirme o Nexa — caminho manual equivalente: **Configurações →
+   Apps → Apps padrão → App de assistência digital → Nexa**.
+3. Volte ao Nexa: a seção mostra **Assistente padrão: ✅ Sim**
+   (se for outro, mostra qual é o atual).
+
+Limites honestos: o gesto/botão exato quem define é o fabricante, e
+alguns aparelhos reservam o botão de energia para o assistente de
+fábrica mesmo com outro padrão escolhido. O Nexa não tem
+reconhecimento de voz próprio: o serviço de reconhecimento exigido
+para ser assistente delega ao reconhecedor do sistema já instalado
+(ex.: o do Google), que pode usar a nuvem conforme o aparelho — o
+mesmo de sempre. E se o Nexa **não** for o padrão, nada quebra:
+bolinha, palavra-chave, segurar volume, widget e tile continuam
+abrindo a mesma faixa.
+
 ## Fases futuras
 
 - Mais teclas da TV (direcional, OK, menu) por voz.

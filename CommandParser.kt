@@ -1797,6 +1797,19 @@ object CommandParser {
                 "botao voltar", "volta pra tela anterior", "volta para a tela anterior"))
             return NexaCommand.GlobalAction("back")
 
+        // Assistente padrão: abre a tela do sistema para escolher o
+        // Nexa (quem escolhe é o Fernando; sem root não dá para forçar).
+        if (phrase("vira assistente", "seja meu assistente", "seja o assistente") ||
+            (phrase("assistente padrao", "assistencia digital") &&
+                phrase(
+                    "abre", "abrir", "abra", "vira", "virar", "escolhe",
+                    "escolher", "configura", "configurar", "muda", "mudar",
+                    "troca", "trocar", "quero", "coloca", "colocar"
+                ))
+        ) {
+            return NexaCommand.OpenSettings("assistant")
+        }
+
         // Telas de configurações / conectividade (abrir a tela; alternar direto é bloqueado).
         val settingsScreens = listOf(
             listOf("wi fi", "wifi", "rede sem fio") to "wifi",
