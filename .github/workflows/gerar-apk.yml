@@ -621,11 +621,40 @@ jobs:
           # Palavras-chave: tokens BPE do modelo + @rótulo (mesmas
           # linhas de NexaWakeWordConfig.KEYWORD_LINES; "ei Nexa" em
           # português soa parecido com "hey Nexa").
-          cat << 'EOF' > app/src/main/assets/kws/keywords.txt
-          ▁NE X A @NEXA
-          ▁HE Y ▁NE X A @HEY_NEXA
-          ▁O K ▁NE X A @OK_NEXA
-          EOF
+          # Variantes fonéticas pt-BR: só entram linhas cujos tokens
+          # existem no tokens.txt do modelo (token inventado derruba
+          # o detector inteiro). Mesmas linhas de KEYWORD_LINES.
+          python3 << 'PYEOF'
+          tokens = set()
+          for line in open("app/src/main/assets/kws/tokens.txt", encoding="utf-8"):
+              parts = line.split()
+              if parts: tokens.add(parts[0])
+          candidates = [
+              "▁NE X A @NEXA",
+              "▁N E X A @NEXA_LETRAS",
+              "▁NE K S A @NEKSA",
+              "▁N E K S A @NEKSA_LETRAS",
+              "▁NE X SA @NEXSA",
+              "▁NA X A @NAXA",
+              "▁HE Y ▁NE X A @HEY_NEXA",
+              "▁HE Y ▁NE K S A @HEY_NEKSA",
+              "▁O K ▁NE X A @OK_NEXA",
+              "▁O K ▁NE K S A @OK_NEKSA",
+              "▁E I ▁NE X A @EI_NEXA",
+              "▁E I ▁NE K S A @EI_NEKSA",
+          ]
+          kept = []
+          for line in candidates:
+              toks = line.split("@")[0].split()
+              if all(t in tokens for t in toks):
+                  kept.append(line)
+              else:
+                  print("variante descartada (token fora do vocabulario):", line)
+          assert kept, "nenhuma palavra-chave valida"
+          open("app/src/main/assets/kws/keywords.txt", "w", encoding="utf-8").write(
+              "\n".join(kept) + "\n")
+          print("keywords.txt:", kept)
+          PYEOF
           echo "assets/kws pronto:"
           ls -l app/src/main/assets/kws app/libs \
                 app/src/main/jniLibs/arm64-v8a \
