@@ -92,6 +92,7 @@ jobs:
           cp NexaAutomations.kt app/src/main/java/com/nexus/nexa/NexaAutomations.kt
           cp NexaQuestions.kt app/src/main/java/com/nexus/nexa/NexaQuestions.kt
           cp NexaYoutube.kt app/src/main/java/com/nexus/nexa/NexaYoutube.kt
+          cp NexaAi.kt app/src/main/java/com/nexus/nexa/NexaAi.kt
           cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
           cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
           cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
