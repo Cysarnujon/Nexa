@@ -27,8 +27,7 @@ internal fun nexaListenIntent(context: Context): Intent =
     Intent(context, NexaStripActivity::class.java).apply {
         putExtra(MainActivity.EXTRA_LISTEN, true)
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
+            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
     }
 
 class NexaWidget : AppWidgetProvider() {

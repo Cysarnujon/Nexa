@@ -315,11 +315,19 @@ open class MainActivity : AppCompatActivity() {
         }
         // Marca primeiro plano para o serviço de acessibilidade saber se
         // o segurar-volume conseguiu trazer o Nexa para a frente.
+        // Marcador separado: faixa (stripMode) não marca o app inteiro
+        // e vice-versa — quem confere a abertura só aceita a faixa.
         NexaAccessibilityService.logDiag(
-            this, NexaAccessibilityService.KEY_MAIN_FOREGROUND, true
+            this,
+            if (stripMode) NexaAccessibilityService.KEY_STRIP_FOREGROUND
+            else NexaAccessibilityService.KEY_MAIN_FOREGROUND,
+            true
         )
         NexaAccessibilityService.logDiag(
-            this, NexaAccessibilityService.KEY_MAIN_RESUMED_AT, System.currentTimeMillis()
+            this,
+            if (stripMode) NexaAccessibilityService.KEY_STRIP_RESUMED_AT
+            else NexaAccessibilityService.KEY_MAIN_RESUMED_AT,
+            System.currentTimeMillis()
         )
         // Estado dos serviços relido ao voltar das telas do sistema
         // (acessibilidade / acesso a notificações / concessões da
@@ -335,7 +343,10 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         NexaAccessibilityService.logDiag(
-            this, NexaAccessibilityService.KEY_MAIN_FOREGROUND, false
+            this,
+            if (stripMode) NexaAccessibilityService.KEY_STRIP_FOREGROUND
+            else NexaAccessibilityService.KEY_MAIN_FOREGROUND,
+            false
         )
         super.onPause()
     }

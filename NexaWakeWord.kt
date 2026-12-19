@@ -1001,9 +1001,6 @@ class NexaWakeWordService : Service() {
         }
     }
 
-    private fun isAppForeground(): Boolean =
-        getSharedPreferences(NexaAccessibilityService.PREFS_NAME, MODE_PRIVATE)
-            .getBoolean(NexaAccessibilityService.KEY_MAIN_FOREGROUND, false)
 
     // ---------------------------------------------------------- disparo
 
@@ -1073,8 +1070,7 @@ class NexaWakeWordService : Service() {
         Intent(this, NexaStripActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
             putExtra(MainActivity.EXTRA_LISTEN, true)
@@ -1089,18 +1085,21 @@ class NexaWakeWordService : Service() {
             putExtra(NexaWakeActivity.EXTRA_SUPPRESS_FALLBACK, true)
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
             )
         }
 
-    /** A faixa (ou o app) veio para a frente depois do disparo? */
+    /**
+     * A FAIXA veio para a frente depois do disparo? App inteiro aberto
+     * não conta: com o Nexa aberto, falar "Nexa" tem que abrir a faixa
+     * por cima dele, igual tocar na bolinha — antes o app em primeiro
+     * plano era aceito como sucesso e a faixa nunca abria.
+     */
     private fun foregroundSince(triggerAtMs: Long): Boolean {
-        if (isAppForeground()) return true
         val resumedAt = getSharedPreferences(
             NexaAccessibilityService.PREFS_NAME, MODE_PRIVATE
-        ).getLong(NexaAccessibilityService.KEY_MAIN_RESUMED_AT, 0L)
+        ).getLong(NexaAccessibilityService.KEY_STRIP_RESUMED_AT, 0L)
         return resumedAt >= triggerAtMs
     }
 

@@ -83,6 +83,12 @@ class NexaAccessibilityService : AccessibilityService() {
         const val KEY_DIAG_LAST_WAKE_RESULT = "diag_last_wake_result"
         const val KEY_MAIN_FOREGROUND = "diag_main_foreground"
         const val KEY_MAIN_RESUMED_AT = "diag_main_resumed_at"
+        // Faixa inferior tem marcador PRÓPRIO: ela herda de MainActivity,
+        // mas "app inteiro em primeiro plano" NUNCA prova que a faixa
+        // abriu (era o bug: falar "Nexa" com o app aberto não abria a
+        // faixa e o Fernando ficava no app inteiro).
+        const val KEY_STRIP_FOREGROUND = "diag_strip_foreground"
+        const val KEY_STRIP_RESUMED_AT = "diag_strip_resumed_at"
 
         private const val WAKE_CHANNEL_ID = "nexa_acordar_silencioso"
         private const val WAKE_NOTIFICATION_ID = 4201
@@ -167,10 +173,11 @@ class NexaAccessibilityService : AccessibilityService() {
         fun verifyForegroundOrNotify(context: Context, attemptAt: Long) {
             try {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val foreground = prefs.getBoolean(KEY_MAIN_FOREGROUND, false)
-                val resumedAt = prefs.getLong(KEY_MAIN_RESUMED_AT, 0L)
-                if (foreground || resumedAt >= attemptAt) {
-                    logDiag(context, KEY_DIAG_LAST_WAKE_RESULT, "Nexa veio para a frente ✅")
+                // Só a FAIXA conta como sucesso — app inteiro aberto
+                // não é a faixa ouvindo.
+                val resumedAt = prefs.getLong(KEY_STRIP_RESUMED_AT, 0L)
+                if (resumedAt >= attemptAt) {
+                    logDiag(context, KEY_DIAG_LAST_WAKE_RESULT, "faixa inferior veio para a frente ✅")
                     return
                 }
                 postWakeNotification(context)
@@ -215,8 +222,7 @@ class NexaAccessibilityService : AccessibilityService() {
             val openIntent = Intent(context, NexaStripActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                 )
                 putExtra(MainActivity.EXTRA_LISTEN, true)
             }
@@ -605,8 +611,7 @@ class NexaAccessibilityService : AccessibilityService() {
                 startActivity(
                     Intent(this, NexaStripActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                         putExtra(MainActivity.EXTRA_ROUTINE_ID, routine.id)
                     }
                 )
@@ -659,8 +664,7 @@ class NexaAccessibilityService : AccessibilityService() {
                 startActivity(
                     Intent(this, NexaStripActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                         if (routine != null) {
                             putExtra(MainActivity.EXTRA_ROUTINE_ID, routine.id)
                         } else if (action != null) {
@@ -807,8 +811,7 @@ class NexaAccessibilityService : AccessibilityService() {
                 putExtra(NexaWakeActivity.EXTRA_SUPPRESS_FALLBACK, suppressFallback)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
                         Intent.FLAG_ACTIVITY_NO_ANIMATION
                 )
             }
@@ -932,8 +935,7 @@ class NexaWakeActivity : Activity() {
             val intent = Intent(this, NexaStripActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
                         Intent.FLAG_ACTIVITY_NO_ANIMATION
                 )
                 putExtra(MainActivity.EXTRA_LISTEN, true)
