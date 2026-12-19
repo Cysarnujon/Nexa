@@ -91,6 +91,7 @@ jobs:
           cp NexaWakeWord.kt app/src/main/java/com/nexus/nexa/NexaWakeWord.kt
           cp NexaAutomations.kt app/src/main/java/com/nexus/nexa/NexaAutomations.kt
           cp NexaQuestions.kt app/src/main/java/com/nexus/nexa/NexaQuestions.kt
+          cp NexaYoutube.kt app/src/main/java/com/nexus/nexa/NexaYoutube.kt
           cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
           cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
           cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
@@ -307,20 +308,21 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="nexa_accessibility_description">Segurar o botão de volume (tela ligada) acorda o Nexa já ouvindo, e comandos de voz como voltar, tela inicial, capturar a tela e bloquear a tela funcionam em qualquer aplicativo. O Nexa não lê o conteúdo da tela.</string>
+              <string name="nexa_accessibility_description">Segurar o botão de volume (tela ligada) acorda o Nexa já ouvindo, e comandos de voz como voltar, tela inicial, capturar a tela e bloquear a tela funcionam em qualquer aplicativo. Para comandos do YouTube (curtir, legendas, tela cheia), o Nexa lê os rótulos dos botões da tela atual só no momento do comando e não guarda nada.</string>
           </resources>
           EOF
 
-          # Configuração do serviço de acessibilidade: só filtrar teclas de
-          # volume (flagRequestFilterKeyEvents) e ações globais. Sem ler a
-          # tela (canRetrieveWindowContent=false).
+          # Configuração do serviço de acessibilidade: filtrar teclas de
+          # volume, ações globais e ler os rótulos dos botões da tela
+          # atual SOMENTE quando um comando do YouTube pede um botão
+          # (canRetrieveWindowContent=true; nada é gravado).
           cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:accessibilityEventTypes="typeWindowStateChanged"
               android:accessibilityFeedbackType="feedbackGeneric"
               android:accessibilityFlags="flagRequestFilterKeyEvents|flagRequestAccessibilityButton"
-              android:canRetrieveWindowContent="false"
+              android:canRetrieveWindowContent="true"
               android:description="@string/nexa_accessibility_description"
               android:notificationTimeout="100" />
           EOF
