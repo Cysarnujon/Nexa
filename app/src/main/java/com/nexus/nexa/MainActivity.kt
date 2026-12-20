@@ -8028,77 +8028,12 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
      * Geração RSA fora da main thread.
      */
     private fun loadOrGenerateIdentity() {
-        val cert = prefs.getString(KEY_CERT, null)
-        val key = prefs.getString(KEY_PRIVATE, null)
-        if (cert != null && key != null) {
-            try {
-                tvIdentity = TvIdentity(
-                    Base64.decode(cert, Base64.DEFAULT),
-                    Base64.decode(key, Base64.DEFAULT)
-                )
-                return
-            } catch (_: IllegalArgumentException) {
-                // Base64 corrompido: gera outra identidade (exige parear de novo).
-            }
-        }
-        generateIdentityAsync()
+        tvController.init()
     }
 
-    private fun generateIdentityAsync() {
-        if (identityGenerating) return
-        identityGenerating = true
-        Thread {
-            val identity = TvCertificate.generate("Nexa")
-            prefs.edit()
-                .putString(KEY_CERT, Base64.encodeToString(identity.certificateDer, Base64.NO_WRAP))
-                .putString(KEY_PRIVATE, Base64.encodeToString(identity.privateKeyPkcs8, Base64.NO_WRAP))
-                .apply()
-            tvIdentity = identity
-            runOnUiThread {
-                identityGenerating = false
-                val waiters = identityWaiters.toList()
-                identityWaiters.clear()
-                waiters.forEach { it(identity) }
-            }
-        }.apply { isDaemon = true }.start()
-    }
-
-    /** Chama [action] na main thread assim que a identidade estiver pronta. */
-    private fun withIdentity(action: (TvIdentity) -> Unit) {
-        val ready = tvIdentity
-        if (ready != null) {
-            action(ready)
-        } else {
-            identityWaiters.add(action)
-            generateIdentityAsync()
-        }
-    }
 
     private fun startTvDiscovery() {
-        discoveredTvs.clear()
-        renderDiscovered()
-        tvStatusMessage = "Procurando TVs na rede Wi-Fi…"
-        renderTvStatus()
-        if (tvDiscovery == null) {
-            tvDiscovery = TvDiscovery(
-                this,
-                onFound = { name, host, _ ->
-                    runOnUiThread {
-                        if (discoveredTvs[host] != name) {
-                            discoveredTvs[host] = name
-                            renderDiscovered()
-                        }
-                    }
-                },
-                onError = { message ->
-                    runOnUiThread {
-                        tvStatusMessage = message
-                        renderTvStatus()
-                    }
-                }
-            )
-        }
-        tvDiscovery?.start()
+        tvController.startTvDiscovery()
     }
 
     override fun renderDiscovered() {
@@ -8142,71 +8077,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     }
 
     private fun startPairing(host: String, name: String) {
-        if (tvState == TvConnectionState.PAIRING ||
-            tvState == TvConnectionState.AWAITING_CODE
-        ) {
-            respond("Já estou pareando. Digite o código que a TV está mostrando.", record = false)
-            return
-        }
-        pendingPairHost = host
-        pendingPairName = name
-        tvDiscovery?.stop()
-        tvStatusMessage = "Pareando com $name… a TV vai mostrar um código."
-        renderTvStatus()
-        withIdentity { identity ->
-            tvClient.startPairing(
-                host = host,
-                identity = identity,
-                clientName = "Nexa",
-                onCodeRequested = {
-                    runOnUiThread {
-                        pairingCodeRow.visibility = View.VISIBLE
-                        pairingCodeInput.text.clear()
-                        pairingCodeInput.requestFocus()
-                        tvStatusMessage =
-                            "Digite o código de 6 caracteres que apareceu na TV."
-                        renderTvStatus()
-                        respond(
-                            "A TV mostrou um código. Digite ele aqui para concluir o pareamento.",
-                            record = false
-                        )
-                    }
-                },
-                onPaired = {
-                    runOnUiThread {
-                        val pairedHost = pendingPairHost ?: host
-                        val pairedName = pendingPairName ?: name
-                        prefs.edit()
-                            .putString(KEY_TV_HOST, pairedHost)
-                            .putString(KEY_TV_NAME, pairedName)
-                            .putBoolean(KEY_TV_PAIRED, true)
-                            .apply()
-                        pairingCodeRow.visibility = View.GONE
-                        tvStatusMessage = null
-                        renderDiscovered()
-                        renderTvStatus()
-                        NexaMemoryStore.add(
-                            this, "dispositivos",
-                            "TV pareada: $pairedName"
-                        )
-                        respond("TV pareada com sucesso! Conectando…", record = false)
-                        connectTv()
-                    }
-                },
-                onError = { message ->
-                    runOnUiThread {
-                        pairingCodeRow.visibility = View.GONE
-                        tvStatusMessage = "Falha no pareamento: $message"
-                        renderTvStatus()
-                        respond(
-                            "Não consegui parear com a TV: $message. " +
-                                "Confira se ela está ligada e na mesma rede Wi-Fi e tente de novo.",
-                            record = false
-                        )
-                    }
-                }
-            )
-        }
+        tvController.startPairing(host, name)
     }
 
     private fun submitPairingCode() {
