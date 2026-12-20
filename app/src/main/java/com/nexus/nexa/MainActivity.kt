@@ -8561,12 +8561,6 @@ open class MainActivity : AppCompatActivity() {
         else -> "Esse comando não é da TV."
     }
 
-    /** Inicializa o TTS (delegado para [NexaTtsManager]). */
-    private fun initTextToSpeech() = NexaTtsManager.init(this)
-
-    /** Fala um texto (delegado para [NexaTtsManager]). */
-    protected fun speak(text: String) = NexaTtsManager.speak(text)
-
     /** Para a fala atual (delegado para [NexaTtsManager]). */
     protected fun stopTts() = NexaTtsManager.stop()
 }
