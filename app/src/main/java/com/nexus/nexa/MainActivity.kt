@@ -76,7 +76,7 @@ import java.util.Locale
  * pareamento da TV, histórico e biblioteca; acordar externo (botão
  * flutuante, segurar volume, widget e tile) abre só a faixa.
  */
-open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
+open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvControllerCallbacks {
 
     /** true somente na faixa inferior; muda UI e fechamento automático. */
     protected open val stripMode: Boolean = false
@@ -192,49 +192,38 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
     private val unknownPhrases = mutableListOf<String>()
 
     // ---- TV ----------------------------------------------------------------
-    // Callbacks do TvRemoteClient/TvDiscovery vêm de threads de fundo:
-    // tudo aqui dentro posta para a UI antes de tocar em views.
-    private val tvClient = TvRemoteClient(
-        onState = { state ->
-            runOnUiThread {
-                tvState = state
-                if (state == TvConnectionState.CONNECTED ||
-                    state == TvConnectionState.ERROR ||
-                    state == TvConnectionState.DISCONNECTED
-                ) {
-                    tvConnecting = false
-                }
-                renderTvStatus()
-            }
-        },
-        onError = { message ->
-            runOnUiThread {
-                tvStatusMessage = message
-                renderTvStatus()
-            }
-        },
-        onVolume = { runOnUiThread { renderTvStatus() } },
-        onPower = { runOnUiThread { renderTvStatus() } }
-    )
-    private var tvState: TvConnectionState = TvConnectionState.DISCONNECTED
-    private var tvConnecting = false
-    private var tvConnectAttempt = 0
-    private var tvStatusMessage: String? = null
-    private var tvDiscovery: TvDiscovery? = null
-    private val discoveredTvs = LinkedHashMap<String, String>() // host -> nome
+    private val tvController = NexaTvController(object : TvControllerCallbacks {
+        override val context: Context = this@MainActivity
+        override val packageName: String = this@MainActivity.packageName
+        override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
+        override val mainHandler: Handler = mainHandler
 
-    @Volatile
-    private var tvIdentity: TvIdentity? = null
-    private val identityWaiters = mutableListOf<(TvIdentity) -> Unit>()
-    private var identityGenerating = false
+        override fun respond(text: String, record: Boolean, speakText: String?, heard: String?) {
+            this@MainActivity.respond(text, record, speakText, heard)
+        }
 
-    private var pendingPairHost: String? = null
-    private var pendingPairName: String? = null
+        override fun showHeardText(text: String) {
+            this@MainActivity.showHeardText(text)
+        }
 
-    /** Comandos de TV aguardando a conexão abrir (fila: rotinas encadeiam vários). */
-    private val pendingTvCommands = ArrayDeque<NexaCommand>()
-    private var pendingTvHeard: String = ""
-    private var pendingTvToken = 0
+        override fun renderTvStatus() {
+            this@MainActivity.renderTvStatus()
+        }
+
+        override fun renderDiscovered() {
+            this@MainActivity.renderDiscovered()
+        }
+
+        override fun onTvPaired(pairedHost: String, pairedName: String) {}
+
+        override fun onTvConnected() {}
+
+        override fun onTvError(message: String) {}
+
+        override fun onTvPairingCodeRequested() {}
+
+        override fun onTvForgotten() {}
+    })
 
     // ---- rotinas / automação ----------------------------------------------
     private var routines = mutableListOf<NexaRoutine>()
@@ -300,12 +289,13 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
         }
         initTextToSpeech()
         initSpeechRecognizer()
+        tvController.init()
         renderHistory()
         renderUnknown()
         renderTvStatus()
         renderServiceStatus()
         // Conectar é ação única ao abrir (se já pareada) — render nunca conecta.
-        if (isTvPaired()) connectTv()
+        if (tvController.isTvPaired()) tvController.connectTv()
         // Palavra de ativação: se estava ligada, volta a escutar ao abrir
         // (cobre boot em que o Android recusou subir o serviço sozinho).
         if (!stripMode) NexaWakeWordStore.startIfEnabled(this)
@@ -376,9 +366,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
         nexaSpeechRecognizer = null
         // TTS é compartilhado (NexaTtsManager): a faixa pode sumir
         // enquanto a resposta ainda está sendo falada.
-        tvDiscovery?.stop()
-        tvDiscovery = null
-        tvClient.disconnect()
+        tvController.destroy()
         super.onDestroy()
     }
 
@@ -902,10 +890,10 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
             setPadding(0, dp(12), 0, 0)
         }
         tvButtonsRow.addView(actionButton("Buscar TVs na rede").apply {
-            setOnClickListener { startTvDiscovery() }
+            setOnClickListener { tvController.startTvDiscovery() }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         tvConnectButton = actionButton("Conectar").apply {
-            setOnClickListener { connectTv() }
+            setOnClickListener { tvController.connectTv() }
         }
         tvButtonsRow.addView(tvConnectButton, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
@@ -8226,94 +8214,15 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
 
     private fun submitPairingCode() {
         val code = pairingCodeInput.text.toString().trim().uppercase(Locale.ROOT)
-        if (code.length != 6) {
-            respond("O código da TV tem 6 caracteres. Confira e tente de novo.", record = false)
-            return
-        }
-        if (!tvClient.submitPairingCode(code)) {
-            // Código errado não derruba o pareamento: pode digitar de novo.
-            respond("Esse código não confere com o da TV. Confira e tente de novo.", record = false)
-            pairingCodeInput.text.clear()
-        } else {
-            tvStatusMessage = "Código aceito, concluindo o pareamento…"
-            renderTvStatus()
-        }
+        tvController.submitPairingCode(code)
     }
 
-    /**
-     * Conecta na TV pareada. Ação única e protegida: chamadas repetidas
-     * enquanto conecta/conectado são ignoradas (sem loop de reconexão);
-     * um watchdog destrava se a TV não responder.
-     */
     private fun connectTv() {
-        val host = pairedTvHost()
-        if (!isTvPaired() || host.isNullOrBlank()) {
-            tvStatusMessage = "Nenhuma TV pareada ainda."
-            renderTvStatus()
-            return
-        }
-        if (tvClient.isConnected || tvConnecting) return
-        tvConnecting = true
-        tvStatusMessage = null
-        renderTvStatus()
-        val attempt = ++tvConnectAttempt
-        withIdentity { identity ->
-            if (attempt != tvConnectAttempt) return@withIdentity
-            tvClient.connect(
-                host = host,
-                identity = identity,
-                packageName = packageName,
-                onConnected = {
-                    runOnUiThread {
-                        tvConnecting = false
-                        tvStatusMessage = null
-                        renderTvStatus()
-                        runPendingTvCommand()
-                    }
-                },
-                onError = { message ->
-                    runOnUiThread {
-                        tvConnecting = false
-                        tvStatusMessage = message
-                        renderTvStatus()
-                        failPendingTvCommand(
-                            "Não consegui conectar na TV ($message). " +
-                                "Confira se ela está ligada e na mesma rede Wi-Fi."
-                        )
-                    }
-                }
-            )
-        }
-        mainHandler.postDelayed({
-            if (attempt == tvConnectAttempt && tvConnecting && !tvClient.isConnected) {
-                tvConnecting = false
-                tvClient.disconnect()
-                tvStatusMessage = "A TV não respondeu à conexão."
-                renderTvStatus()
-                failPendingTvCommand(
-                    "A TV não respondeu. Confira se ela está ligada e na mesma rede Wi-Fi."
-                )
-            }
-        }, TV_CONNECT_WATCHDOG_MS)
+        tvController.connectTv()
     }
 
     private fun forgetTv() {
-        tvConnectAttempt++
-        tvConnecting = false
-        pendingTvCommands.clear()
-        tvClient.disconnect()
-        // A identidade (certificado) fica: parear de novo com a mesma TV
-        // continua reconhecido por ela. Só esquecemos qual TV era.
-        prefs.edit()
-            .remove(KEY_TV_HOST)
-            .remove(KEY_TV_NAME)
-            .putBoolean(KEY_TV_PAIRED, false)
-            .apply()
-        pairingCodeRow.visibility = View.GONE
-        tvStatusMessage = null
-        renderDiscovered()
-        renderTvStatus()
-        respond("TV esquecida. Para controlar de novo, busque e pareie outra vez.", record = false)
+        tvController.forgetTv()
     }
 
     /** Só desenha o estado — nunca dispara conexão (guarda anti-loop). */
@@ -8353,75 +8262,22 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
     // ========================================================================
 
     private fun executeTvCommand(command: NexaCommand) {
-        if (tvClient.isConnected) {
-            respond(performTvCommand(command))
-            return
-        }
-        if (!isTvPaired()) {
-            respond(
-                if (stripMode) {
-                    "Você ainda não pareou uma TV. Abra o Nexa e pareie na " +
-                        "aba TV primeiro."
-                } else {
-                    "Você ainda não pareou uma TV. Na aba TV, aqui embaixo, " +
-                        "toque em “Buscar TVs na rede” e pareie a sua TV primeiro."
-                }
-            )
-            return
-        }
-        // Desconectado mas pareado: tenta conectar uma vez e enfileira o
-        // comando para executar assim que a sessão abrir (com timeout).
-        pendingTvCommands.addLast(command)
-        pendingTvHeard = lastHeard
-        val token = ++pendingTvToken
-        respond("Conectando na TV…", record = false)
-        connectTv()
-        mainHandler.postDelayed({
-            if (token == pendingTvToken && pendingTvCommands.isNotEmpty()) {
-                pendingTvCommands.clear()
-                respond(
-                    "Não consegui conectar na TV a tempo. Confira se ela está " +
-                        "ligada e na mesma rede Wi-Fi e tente de novo.",
-                    heard = pendingTvHeard
-                )
-            }
-        }, TV_COMMAND_TIMEOUT_MS)
+        tvController.executeTvCommand(command)
     }
 
     private fun runPendingTvCommand() {
-        if (pendingTvCommands.isEmpty()) return
-        val queued = pendingTvCommands.toList()
-        pendingTvCommands.clear()
-        pendingTvToken++
-        // Em sequência com respiro: a TV perde teclas rápidas demais.
-        queued.forEachIndexed { index, command ->
-            mainHandler.postDelayed({
-                respond(performTvCommand(command), heard = pendingTvHeard)
-            }, index * 700L)
-        }
+        tvController.runPendingTvCommand()
     }
 
     private fun failPendingTvCommand(message: String) {
-        if (pendingTvCommands.isEmpty()) return
-        pendingTvCommands.clear()
-        pendingTvToken++
-        respond(message, heard = pendingTvHeard)
+        tvController.failPendingTvCommand(message)
     }
 
-    /** Envia a tecla repetida com respiro entre os toques (a TV perde teclas rápidas demais). */
     private fun sendKeyRepeated(keyCode: Int, times: Int) {
-        val count = times.coerceIn(1, MAX_VOLUME_STEPS)
-        for (i in 0 until count) {
-            if (i == 0) {
-                tvClient.sendKey(keyCode)
-            } else {
-                mainHandler.postDelayed({ tvClient.sendKey(keyCode) }, i * KEY_REPEAT_INTERVAL_MS)
-            }
-        }
+        tvController.sendKeyRepeated(keyCode, times)
     }
 
-    /** Executa já conectado e devolve a resposta falada. */
-    private fun performTvCommand(command: NexaCommand): String = when (command) {
+    private fun performTvCommand(command: NexaCommand): String = tvController.performTvCommand(command)
         is NexaCommand.TvPower -> {
             val wanted = command.turnOn
             val current = tvClient.isPoweredOn
