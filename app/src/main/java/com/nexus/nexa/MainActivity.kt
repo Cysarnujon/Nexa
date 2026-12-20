@@ -242,7 +242,6 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         loadUnknownPhrases()
         routines = NexaRoutineStore.loadRoutines(this)
         schedules = NexaRoutineStore.loadSchedules(this)
@@ -314,10 +313,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         if (recordedPathsContainer != null) renderRecordedPaths()
         if (wakeWordStatusView != null) renderWakeWordStatus()
         // Voltou da tela de alarmes exatos: reagenda com a permissão nova.
-        if (::prefs.isInitialized) {
-            NexaRoutineScheduler.scheduleAll(this)
-            if (currentTab == 4) renderSchedules()
-        }
+        NexaRoutineScheduler.scheduleAll(this)
+        if (currentTab == 4) renderSchedules()
     }
 
     override fun onPause() {
