@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.speech.tts.TextToSpeech
 import java.util.Locale
-import kotlin.jvm.JvmSynchronized
 
 /**
  * Gerenciador de síntese de voz (TTS) do Nexa em português do Brasil.
@@ -33,7 +32,6 @@ object NexaTtsManager {
      * Inicializa o TTS. Deve ser chamado uma vez, normalmente no onCreate da Activity.
      * Seguro para múltiplas chamadas (ignora se já inicializado).
      */
-    @JvmSynchronized
     fun init(context: Context) {
         appContext = context.applicationContext
         if (tts != null) return
@@ -70,7 +68,6 @@ object NexaTtsManager {
     fun voiceEnabled(context: Context): Boolean =
         prefs(context).getBoolean("voz_ativada", true)
 
-    @JvmSynchronized
     fun setVoiceEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("voz_ativada", enabled).apply()
         if (!enabled) {
@@ -79,7 +76,6 @@ object NexaTtsManager {
         }
     }
 
-    @JvmSynchronized
     fun adjustRate(context: Context, delta: Float): String {
         val current = prefs(context).getFloat("voz_velocidade", 1.0f)
         val next = (current + delta).coerceIn(0.5f, 2.0f)
@@ -95,7 +91,6 @@ object NexaTtsManager {
         return "Pronto, vou falar $label."
     }
 
-    @JvmSynchronized
     fun cycleVoice(context: Context): String {
         val engine = tts ?: return "A voz ainda está inicializando. Tente de novo em instantes."
         val voices = try {
@@ -122,7 +117,6 @@ object NexaTtsManager {
         return "Troquei a voz. Se não gostar, diga \"mude sua voz\" de novo."
     }
 
-    @JvmSynchronized
     fun speak(text: String) {
         val context = appContext
         if (context != null && !voiceEnabled(context)) return
@@ -139,7 +133,6 @@ object NexaTtsManager {
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nexa-resposta")
     }
 
-    @JvmSynchronized
     fun stop() {
         pending = null
         tts?.stop()
