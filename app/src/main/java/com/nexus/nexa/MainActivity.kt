@@ -3016,8 +3016,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 parsed is NexaCommand.TvHome || parsed is NexaCommand.TvBack ||
                 parsed is NexaCommand.TvPause || parsed is NexaCommand.TvPlay
         }
-        val startDelay = if (needsTv && isTvPaired() && !tvClient.isConnected) {
-            connectTv()
+        val startDelay = if (needsTv && tvController.isTvPaired() && !tvController.isTvConnected()) {
+            tvController.connectTv()
             3_500L
         } else {
             250L
