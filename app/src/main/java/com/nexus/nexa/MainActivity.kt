@@ -890,7 +890,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 if (host.isEmpty()) {
                     respond("Digite o IP da TV ou toque em “Buscar TVs na rede”.", record = false)
                 } else {
-                    startPairing(host, discoveredTvs[host] ?: "TV ($host)")
+                    tvController.startPairing(host, tvController.pairedTvName() ?: "TV ($host)")
                 }
             }
         }, LinearLayout.LayoutParams(
