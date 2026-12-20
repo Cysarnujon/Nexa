@@ -238,45 +238,7 @@ object CommandParser {
     // ------------------------------------------------------------------ base
 
     /** Remove prefixos ("nexa", "por favor", "você pode", "quero que você"...) e sufixos equivalentes. */
-    private fun stripAffixes(input: String): String {
-        var text = input
-        // Do mais longo para o mais curto: "quero saber" antes de "quero".
-        val prefixes = listOf(
-            "eu gostaria de saber", "gostaria de saber", "eu queria saber",
-            "queria saber", "quero saber", "eu quero que voce", "quero que voce",
-            "eu gostaria de", "gostaria de", "eu queria", "queria", "eu quero",
-            "voce poderia", "voce pode", "voce consegue", "poderia",
-            "da pra", "da para", "me diz", "me fala", "me conta",
-            "por favor", "por gentileza", "ei nexa", "oi nexa", "ola nexa",
-            "bom dia", "boa tarde", "boa noite",
-            "nexa", "pode", "consegue", "quero", "entao", "olha", "escuta"
-        )
-        val suffixes = listOf(
-            " por favor", " por gentileza", " para mim", " pra mim", " nexa",
-            " ai", " viu", " beleza"
-        )
-        var changed = true
-        while (changed && text.isNotEmpty()) {
-            changed = false
-            for (p in prefixes) {
-                if (text == p) { text = ""; changed = true; break }
-                if (text.startsWith("$p ")) {
-                    val rest = text.removePrefix("$p ")
-                    // "pode enviar"/"pode falar" são comandos inteiros
-                    // (confirmar / voltar a falar), não cortesia.
-                    if (p == "pode" && rest in setOf("enviar", "mandar", "falar")) continue
-                    text = rest; changed = true; break
-                }
-            }
-            if (changed) continue
-            for (s in suffixes) {
-                if (text.endsWith(s) && text.length > s.length) {
-                    text = text.removeSuffix(s); changed = true; break
-                }
-            }
-        }
-        return text.trim()
-    }
+    private fun stripAffixes(input: String): String = CommandPrefixes.stripAffixes(input)
 
     private val NUMBER_WORDS: Map<String, Int> = mapOf(
         "zero" to 0, "um" to 1, "uma" to 1, "dois" to 2, "duas" to 2, "tres" to 3,
