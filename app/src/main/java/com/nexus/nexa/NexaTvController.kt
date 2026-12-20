@@ -249,7 +249,9 @@ class NexaTvController(
                         callbacks.renderTvStatus()
                         callbacks.respond(
                             "A TV mostrou um código. Digite ele aqui para concluir o pareamento.",
-                            record = false
+                            record = false,
+                            speakText = null,
+                            heard = null
                         )
                     }
                 },
@@ -325,30 +327,6 @@ class NexaTvController(
         tvClient.stopPairing()
         tvStatusMessage = null
         callbacks.renderTvStatus()
-    }
-
-    /** Submete o código de pareamento digitado pelo usuário. */
-    fun submitPairingCode(code: String) {
-        val trimmed = code.trim().uppercase(Locale.ROOT)
-        if (trimmed.length != 6) {
-            callbacks.respond(
-                "O código da TV tem 6 caracteres. Tente de novo.",
-                record = false,
-                speakText = null,
-                heard = null
-            )
-            return
-        }
-        val host = pendingPairHost
-        val name = pendingPairName
-        if (host == null || name == null) {
-            callbacks.respond(
-                "Não há pareamento em andamento. Toque em uma TV descoberta para começar.",
-                record = false
-            )
-            return
-        }
-        tvClient.submitPairingCode(host, trimmed)
     }
 
     /** Conecta à TV pareada (se houver). */
