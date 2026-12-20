@@ -76,7 +76,10 @@ import java.util.Locale
  * pareamento da TV, histórico e biblioteca; acordar externo (botão
  * flutuante, segurar volume, widget e tile) abre só a faixa.
  */
-open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvControllerCallbacks {
+open class MainActivity : AppCompatActivity(),
+    SpeechRecognitionListener,
+    TvControllerCallbacks,
+    CommandExecutorCallbacks {
 
     /** true somente na faixa inferior; muda UI e fechamento automático. */
     protected open val stripMode: Boolean = false
@@ -135,9 +138,10 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         internal val COLOR_LISTENING = Color.parseColor("#F59E0B")
     }
 
-    override val mainHandler = Handler(Looper.getMainLooper())
-    override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
     override val context: Context = this
+    override val mainHandler = Handler(Looper.getMainLooper())
+    override val prefs: SharedPreferences = getSharedPreferences(PREFS, MODE_PRIVATE)
+    private val commandExecutor = NexaCommandExecutor(this)
 
     // ---- views -------------------------------------------------------------
     protected lateinit var micButton: Button
@@ -193,10 +197,52 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     private val unknownPhrases = mutableListOf<String>()
 
     // ---- TV ----------------------------------------------------------------
-    private val tvController = NexaTvController(this, packageName)
+    // Callbacks do TvRemoteClient/TvDiscovery vêm de threads de fundo:
+    // tudo aqui dentro posta para a UI antes de tocar em views.
+    private val tvClient = TvRemoteClient(
+        onState = { state ->
+            runOnUiThread {
+                tvState = state
+                if (state == TvConnectionState.CONNECTED ||
+                    state == TvConnectionState.ERROR ||
+                    state == TvConnectionState.DISCONNECTED
+                ) {
+                    tvConnecting = false
+                }
+                renderTvStatus()
+            }
+        },
+        onError = { message ->
+            runOnUiThread {
+                tvStatusMessage = message
+                renderTvStatus()
+            }
+        },
+        onVolume = { runOnUiThread { renderTvStatus() } },
+        onPower = { runOnUiThread { renderTvStatus() } }
+    )
+    private var tvState: TvConnectionState = TvConnectionState.DISCONNECTED
+    private var tvConnecting = false
+    private var tvConnectAttempt = 0
+    private var tvStatusMessage: String? = null
+    private var tvDiscovery: TvDiscovery? = null
+    private val discoveredTvs = LinkedHashMap<String, String>() // host -> nome
+
+    @Volatile
+    private var tvIdentity: TvIdentity? = null
+    private val identityWaiters = mutableListOf<(TvIdentity) -> Unit>()
+    private var identityGenerating = false
+
+    private var pendingPairHost: String? = null
+    private var pendingPairName: String? = null
+
+    /** Comandos de TV aguardando a conexão abrir (fila: rotinas encadeiam vários). */
+    private val pendingTvCommands = ArrayDeque<NexaCommand>()
+    private var pendingTvHeard: String = ""
+    private var pendingTvToken = 0
 
     // ---- rotinas / automação ----------------------------------------------
-    private var routines = mutableListOf<NexaRoutine>()
+    override var routines = mutableListOf<NexaRoutine>()
     private var schedules = mutableListOf<NexaSchedule>()
     private var editingRoutineId: String? = null
     private var routineNameInput: EditText? = null
@@ -258,13 +304,12 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
         initTextToSpeech()
         initSpeechRecognizer()
-        tvController.init()
         renderHistory()
         renderUnknown()
         renderTvStatus()
         renderServiceStatus()
         // Conectar é ação única ao abrir (se já pareada) — render nunca conecta.
-        if (tvController.isTvPaired()) tvController.connectTv()
+        if (isTvPaired()) connectTv()
         // Palavra de ativação: se estava ligada, volta a escutar ao abrir
         // (cobre boot em que o Android recusou subir o serviço sozinho).
         if (!stripMode) NexaWakeWordStore.startIfEnabled(this)
@@ -313,8 +358,10 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         if (recordedPathsContainer != null) renderRecordedPaths()
         if (wakeWordStatusView != null) renderWakeWordStatus()
         // Voltou da tela de alarmes exatos: reagenda com a permissão nova.
-        NexaRoutineScheduler.scheduleAll(this)
-        if (currentTab == 4) renderSchedules()
+        if (::prefs.isInitialized) {
+            NexaRoutineScheduler.scheduleAll(this)
+            if (currentTab == 4) renderSchedules()
+        }
     }
 
     override fun onPause() {
@@ -333,7 +380,9 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         nexaSpeechRecognizer = null
         // TTS é compartilhado (NexaTtsManager): a faixa pode sumir
         // enquanto a resposta ainda está sendo falada.
-        tvController.destroy()
+        tvDiscovery?.stop()
+        tvDiscovery = null
+        tvClient.disconnect()
         super.onDestroy()
     }
 
@@ -857,10 +906,10 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setPadding(0, dp(12), 0, 0)
         }
         tvButtonsRow.addView(actionButton("Buscar TVs na rede").apply {
-            setOnClickListener { tvController.startTvDiscovery() }
+            setOnClickListener { startTvDiscovery() }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         tvConnectButton = actionButton("Conectar").apply {
-            setOnClickListener { tvController.connectTv() }
+            setOnClickListener { connectTv() }
         }
         tvButtonsRow.addView(tvConnectButton, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
@@ -886,7 +935,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 if (host.isEmpty()) {
                     respond("Digite o IP da TV ou toque em “Buscar TVs na rede”.", record = false)
                 } else {
-                    tvController.startPairing(host, tvController.pairedTvName() ?: "TV ($host)")
+                    startPairing(host, discoveredTvs[host] ?: "TV ($host)")
                 }
             }
         }, LinearLayout.LayoutParams(
@@ -1976,7 +2025,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         return ScrollView(this).apply { addView(root) }
     }
 
-    private fun renderMemory() {
+    override fun renderMemory() {
         val container = memoryContainer ?: return
         container.removeAllViews()
 
@@ -2411,7 +2460,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- perguntas gerais (fontes gratuitas sem chave) -----------------------
 
-    private fun answerGeneralQuestion(command: NexaCommand.GeneralQuestion) {
+    override fun answerGeneralQuestion(command: NexaCommand.GeneralQuestion) {
         when (command.kind) {
             NexaQuestions.KIND_WEATHER -> answerWeather(command.query)
             NexaQuestions.KIND_CURRENCY -> answerCurrency(command.query)
@@ -2924,7 +2973,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         )
     }
 
-    private fun scheduleRoutineByVoice(command: NexaCommand.ScheduleRoutine) {
+    override fun scheduleRoutineByVoice(command: NexaCommand.ScheduleRoutine) {
         val routine = NexaRoutineStore.findBySpokenName(routines, command.routineName)
         if (routine == null) {
             respond(
@@ -2977,7 +3026,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
      * progresso e falando só o resumo final. Passo que falhar (resposta de
      * erro ou frase não entendida) não cancela os seguintes.
      */
-    private fun runRoutine(
+    override fun runRoutine(
         routine: NexaRoutine,
         depth: Int = 0,
         onDone: ((List<String>) -> Unit)? = null
@@ -3012,8 +3061,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 parsed is NexaCommand.TvHome || parsed is NexaCommand.TvBack ||
                 parsed is NexaCommand.TvPause || parsed is NexaCommand.TvPlay
         }
-        val startDelay = if (needsTv && tvController.isTvPaired() && !tvController.isTvConnected()) {
-            tvController.connectTv()
+        val startDelay = if (needsTv && isTvPaired() && !tvClient.isConnected) {
+            connectTv()
             3_500L
         } else {
             250L
@@ -5323,11 +5372,6 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    // Implementa TvControllerCallbacks.respond (delega para o respond privado acima).
-    override fun respond(text: String, record: Boolean, speakText: String?, heard: String?) {
-        this.respond(text, speakText = speakText, record = record, heard = heard)
-    }
-
     /** Gancho da faixa: mostrar resposta curta e agendar o sumiço. */
     protected open fun onResponseShown(text: String, speakText: String?, record: Boolean) = Unit
 
@@ -5438,120 +5482,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
         val parsedCommand = CommandParser.parse(raw)
         updateContext(parsedCommand)
-        when (val command = parsedCommand) {
-            is NexaCommand.TvPower, is NexaCommand.TvVolumeUp, is NexaCommand.TvVolumeDown,
-            is NexaCommand.TvMute, is NexaCommand.TvVolumeSet, is NexaCommand.TvChannelUp,
-            is NexaCommand.TvChannelDown, is NexaCommand.TvOpenApp, is NexaCommand.TvHome,
-            is NexaCommand.TvBack, is NexaCommand.TvPause, is NexaCommand.TvPlay ->
-                executeTvCommand(command)
-
-            is NexaCommand.PhoneVolume -> phoneVolume(command)
-            is NexaCommand.PhoneMute -> phoneMute()
-            is NexaCommand.Flashlight -> setFlashlight(command.turnOn)
-            is NexaCommand.Brightness -> setBrightness(command)
-            is NexaCommand.BatteryInfo -> respond(batteryText())
-            is NexaCommand.OpenSettings -> openSettingsScreen(command.screen)
-            is NexaCommand.RingerMode -> setRingerMode(command.mode)
-            is NexaCommand.ListApps -> listApps()
-            is NexaCommand.UninstallApp -> uninstallApp(command.name)
-            is NexaCommand.SendSms -> requestContact(command.name, "sms", command.message)
-            is NexaCommand.SearchContact -> requestContact(command.name, "search", null)
-            is NexaCommand.MediaControl -> mediaControl(command.action)
-            is NexaCommand.GlobalAction -> globalAction(command.action)
-            is NexaCommand.ReadNotifications -> readNotifications()
-            is NexaCommand.ClearNotifications -> clearNotifications()
-            is NexaCommand.OpenLatestNotification -> openLatestNotification()
-            is NexaCommand.DarkMode -> darkMode(command.enabled)
-            is NexaCommand.OpenFiles -> openFiles()
-            is NexaCommand.StorageInfo -> respond(storageText())
-            is NexaCommand.OpenMaps -> openMaps(command.query)
-            is NexaCommand.RouteTo -> routeTo(command.destination)
-            is NexaCommand.CurrentLocation -> requestCurrentLocation()
-            is NexaCommand.DeviceInfo -> respond(deviceInfoText())
-            is NexaCommand.SensorsInfo -> respond(sensorsText())
-            is NexaCommand.OpenApp -> openAppByName(command.name)
-            is NexaCommand.CallContact -> requestCallContact(command.name)
-            is NexaCommand.SetAlarm -> setAlarm(command.hour, command.minute, command.label)
-            is NexaCommand.SetTimer -> setTimer(command.seconds, command.label)
-            is NexaCommand.WebSearch -> webSearch(command.query)
-            is NexaCommand.YoutubeSearch -> youtubeSearch(command.query)
-            is NexaCommand.YoutubeAction -> youtubeAction(command)
-            is NexaCommand.RunRoutine -> {
-                val routine = NexaRoutineStore.findBySpokenName(routines, command.name)
-                if (routine != null) runRoutine(routine)
-                else respond(
-                    "Não achei a rotina “${command.name}”. Crie ou confira " +
-                        "na aba Rotinas."
-                )
-            }
-            is NexaCommand.ScheduleRoutine -> scheduleRoutineByVoice(command)
-            is NexaCommand.PlayMusic -> playMusic(command.query)
-            is NexaCommand.ListMusic -> listMusic()
-            is NexaCommand.Remember -> remember(command)
-            is NexaCommand.RecallMemory -> respond(NexaMemoryStore.summaryText(this))
-            is NexaCommand.YesterdayConversation ->
-                respond(NexaMemoryStore.yesterdayText(this))
-            is NexaCommand.ContinueLast -> continueLast()
-            is NexaCommand.ForgetMemory -> forgetMemory(command.query)
-            is NexaCommand.MemoryToggle -> {
-                NexaMemoryStore.setEnabled(this, command.enabled)
-                respond(
-                    if (command.enabled) "Memória ligada. Vou guardar o que você pedir e o contexto da conversa, só neste aparelho."
-                    else "Memória desligada. Não vou guardar nada novo; o que já existe continua na aba Memória até você apagar."
-                )
-                renderMemory()
-            }
-            is NexaCommand.LearnCommand -> learnCommand(command.phrase, command.actionPhrase)
-            is NexaCommand.VoiceControl -> voiceControl(command.action)
-            is NexaCommand.OpenSite -> openSite(command.address)
-            is NexaCommand.WhatsAppMessage ->
-                requestContact(command.name, "whatsapp", command.message)
-            is NexaCommand.CloseApp -> closeApp()
-            is NexaCommand.ConfirmPending -> confirmPending(command.confirmed)
-            is NexaCommand.ContextRef -> contextRef(command.action)
-            is NexaCommand.Calculator -> respond(NexaQuestions.calculatorAnswer(command))
-            is NexaCommand.UnitConversion -> respond(NexaQuestions.conversionAnswer(command))
-            is NexaCommand.GeneralQuestion -> answerGeneralQuestion(command)
-            is NexaCommand.AskAi -> askAi(command.prompt, explicit = true, original = raw)
-            is NexaCommand.AppAutomation -> appAutomation(command.task, raw)
-            is NexaCommand.ScreenControl -> screenControl(command)
-            is NexaCommand.WhatTime -> respond(whatTimeText())
-            is NexaCommand.WhatDate -> respond(whatDateText())
-            is NexaCommand.WhatDay -> respond(whatDayText())
-            is NexaCommand.Help -> respond(
-                helpText(),
-                speakText = "Eu controlo a TV e o celular: lanterna, volume, brilho, bateria, " +
-                    "aplicativos, contatos, alarme, timer, mídia, mapas e pesquisas. " +
-                    "A lista completa está na biblioteca de comandos, no menu lateral."
-            )
-            is NexaCommand.Unknown -> {
-                // Rotina própria pelo nome falado ("cheguei em casa").
-                val routine = NexaRoutineStore.findBySpokenName(routines, raw)
-                if (routine != null) {
-                    runRoutine(routine)
-                    return
-                }
-                val phrase = command.original.ifBlank { raw }
-                // Reserva de IA: só aqui, no que a regra não entendeu
-                // (rotina própria pelo nome já teve a chance acima).
-                if (NexaAiLogic.shouldCall(
-                        enabled = NexaAiStore.isEnabled(this),
-                        hasKey = NexaAiStore.hasKey(this, NexaAiStore.activeProvider(this)),
-                        parserUnderstood = false,
-                        explicit = false
-                    ) && !NexaAiLogic.looksSensitive(phrase)
-                ) {
-                    askAi(phrase, explicit = false, original = raw)
-                    return
-                }
-                registerUnknown(phrase)
-                respond(
-                    "Ainda não sei fazer isso. Tente algo como “liga a TV”, " +
-                        "“abre o WhatsApp”, “alarme para as 7” ou diga “ajuda” " +
-                        "para ver o que eu sei. Guardei a frase na lista de não entendidas."
-                )
-            }
-        }
+        commandExecutor.execute(parsedCommand)
     }
 
     // ---- reserva de IA (Gemini OU NVIDIA, chave do Fernando) ----------------
@@ -5729,7 +5660,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }.start()
     }
 
-    private fun registerUnknown(phrase: String) {
+    override fun registerUnknown(phrase: String) {
         val clean = phrase.trim()
         if (clean.isEmpty()) return
         unknownPhrases.remove(clean)
@@ -5787,7 +5718,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }.start()
     }
 
-    private fun listMusic() {
+    override fun listMusic() {
         if (!NexaMusicPlayer.hasPermission(this)) {
             pendingMusicList = true
             respond(
@@ -5817,7 +5748,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- memória contextual / aprendizado -----------------------------------
 
-    private fun remember(command: NexaCommand.Remember) {
+    override fun remember(command: NexaCommand.Remember) {
         if (!NexaMemoryStore.isEnabled(this)) {
             respond(
                 "A memória está desligada, então não guardei. Diga “liga a " +
@@ -5865,7 +5796,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         renderMemory()
     }
 
-    private fun continueLast() {
+    override fun continueLast() {
         val task = NexaMemoryStore.lastTask(this)
         val last = history.firstOrNull()
         when {
@@ -5881,7 +5812,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun learnCommand(phrase: String, actionPhrase: String) {
+    override fun learnCommand(phrase: String, actionPhrase: String) {
         NexaMemoryStore.saveLearned(this, phrase, actionPhrase)
         unknownPhrases.removeAll {
             CommandParser.normalize(it) == CommandParser.normalize(phrase)
@@ -6019,7 +5950,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun contextRef(action: String) {
+    override fun contextRef(action: String) {
         val subject = NexaMemoryStore.contextValue(this, "ultimo_assunto")
         val adjustment = NexaMemoryStore.contextValue(this, "ultimo_ajuste")
         when (action) {
@@ -6064,7 +5995,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- controle da voz -----------------------------------------------------
 
-    private fun voiceControl(action: String) {
+    override fun voiceControl(action: String) {
         when (action) {
             "slower" -> respond(NexaTtsManager.adjustRate(this, -0.15f))
             "faster" -> respond(NexaTtsManager.adjustRate(this, 0.15f))
@@ -6094,7 +6025,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- aplicativos: site, WhatsApp, fechar --------------------------------
 
-    private fun openSite(address: String) {
+    override fun openSite(address: String) {
         var url = address.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             url = "https://$url"
@@ -6126,7 +6057,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun confirmPending(confirmed: Boolean) {
+    override fun confirmPending(confirmed: Boolean) {
         // Desligar/reiniciar confirmado: abre o menu de energia (app
         // comum não desliga direto; o toque final é do Fernando).
         pendingPowerAction?.let { powerAction ->
@@ -6175,7 +6106,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun closeApp() {
+    override fun closeApp() {
         // Android não deixa fechar outro app de verdade; o viável e honesto
         // é sair dele (home) via acessibilidade.
         if (NexaAccessibilityService.isEnabled(this)) {
@@ -6196,7 +6127,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- hora / data / dia --------------------------------------------------
 
-    private fun whatTimeText(): String {
+    override fun whatTimeText(): String {
         val now = Calendar.getInstance()
         val hour = now.get(Calendar.HOUR_OF_DAY)
         val minute = now.get(Calendar.MINUTE)
@@ -6215,7 +6146,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         return "Agora $verb $hourPart$minutePart."
     }
 
-    private fun whatDateText(): String {
+    override fun whatDateText(): String {
         val now = Calendar.getInstance()
         val months = arrayOf(
             "janeiro", "fevereiro", "março", "abril", "maio", "junho",
@@ -6225,7 +6156,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             "${months[now.get(Calendar.MONTH)]} de ${now.get(Calendar.YEAR)}."
     }
 
-    private fun whatDayText(): String {
+    override fun whatDayText(): String {
         val days = arrayOf(
             "domingo", "segunda-feira", "terça-feira", "quarta-feira",
             "quinta-feira", "sexta-feira", "sábado"
@@ -6234,7 +6165,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         return "Hoje é $day."
     }
 
-    private fun helpText(): String = """
+    override fun helpText(): String = """
         O que eu sei fazer:
         • TV: “liga/desliga a TV”, “aumenta/diminui o volume”, “volume 20”, “silencia a TV”, “canal para cima/baixo”, “abre a Netflix/YouTube/Prime na TV”, “tela inicial da TV”, “volta na TV”, “pausa/continua na TV”.
         • Celular: “abre o WhatsApp”, “liga para Maria”, “manda sms pra Maria dizendo chego já”, “pesquisa contato Maria”, “quais aplicativos instalados”, “desinstala o aplicativo X”.
@@ -6251,7 +6182,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- abrir app pelo nome ------------------------------------------------
 
-    private fun openAppByName(name: String) {
+    override fun openAppByName(name: String) {
         val wanted = CommandParser.normalize(name)
         if (wanted.isBlank()) {
             respond("Qual aplicativo você quer abrir?")
@@ -6335,9 +6266,9 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- ligar para contato ---------------------------------------------------
 
-    private fun requestCallContact(name: String) = requestContact(name, "call", null)
+    override fun requestCallContact(name: String) = requestContact(name, "call", null)
 
-    private fun requestContact(name: String, action: String, smsMessage: String?) {
+    override fun requestContact(name: String, action: String, smsMessage: String?) {
         if (name.isBlank()) {
             respond("Para quem?")
             return
@@ -6500,7 +6431,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- alarme / timer -------------------------------------------------------
 
-    private fun setAlarm(hour: Int, minute: Int, label: String?) {
+    override fun setAlarm(hour: Int, minute: Int, label: String?) {
         // ACTION_SET_ALARM exige com.android.alarm.permission.SET_ALARM no
         // manifest (faltava na v1: o relógio recusava com SecurityException
         // e nada acontecia). Com a permissão, EXTRA_SKIP_UI cria direto;
@@ -6532,7 +6463,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun setTimer(seconds: Int, label: String?) {
+    override fun setTimer(seconds: Int, label: String?) {
         val description = describeDuration(seconds)
         fun buildIntent(skipUi: Boolean) = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, seconds)
@@ -6575,7 +6506,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     private fun audioManager(): AudioManager =
         getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    private fun phoneVolume(command: NexaCommand.PhoneVolume) {
+    override fun phoneVolume(command: NexaCommand.PhoneVolume) {
         val audio = audioManager()
         val stream = if (command.stream == "ring") AudioManager.STREAM_RING else AudioManager.STREAM_MUSIC
         val label = if (command.stream == "ring") "toque" else "mídia"
@@ -6597,7 +6528,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun phoneMute() {
+    override fun phoneMute() {
         try {
             val audio = audioManager()
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
@@ -6607,7 +6538,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun setFlashlight(turnOn: Boolean?) {
+    override fun setFlashlight(turnOn: Boolean) {
         try {
             val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val cameraId = manager.cameraIdList.firstOrNull { id ->
@@ -6628,7 +6559,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun setBrightness(command: NexaCommand.Brightness) {
+    override fun setBrightness(command: NexaCommand.Brightness) {
         if (!Settings.System.canWrite(this)) {
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
@@ -6657,7 +6588,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun batteryText(): String {
+    override fun batteryText(): String {
         val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             ?: return "Não consegui ler a bateria agora."
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -6674,7 +6605,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         } else "Não consegui ler o nível da bateria."
     }
 
-    private fun openSettingsScreen(screen: String) {
+    override fun openSettingsScreen(screen: String?) {
         // Assistente padrão tem rota própria (pedido de papel/apps
         // padrão/entrada de voz, conforme o Android do aparelho).
         if (screen == "assistant") {
@@ -6720,7 +6651,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun setRingerMode(mode: String) {
+    override fun setRingerMode(mode: String?) {
         val audio = audioManager()
         val notifications = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         try {
@@ -6771,7 +6702,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun listApps() {
+    override fun listApps() {
         Thread {
             val apps = launcherApps()
             runOnUiThread {
@@ -6789,7 +6720,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }.start()
     }
 
-    private fun uninstallApp(name: String) {
+    override fun uninstallApp(name: String) {
         val wanted = CommandParser.normalize(name)
         Thread {
             val apps = launcherApps()
@@ -6811,7 +6742,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }.start()
     }
 
-    private fun mediaControl(action: String) {
+    override fun mediaControl(action: String) {
         // Player interno primeiro: "pausa a música"/"próxima" controlam
         // os arquivos do aparelho que o próprio Nexa está tocando.
         if (action != "pause") NexaTtsManager.stop()
@@ -7035,7 +6966,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
      * tela certa para ligar. Painel de notificações/configurações rápidas
      * ainda tenta a API interna antes, como nas versões anteriores.
      */
-    private fun globalAction(action: String) {
+    override fun globalAction(action: String) {
         val spoken = when (action) {
             "back" -> "Voltando."
             "home" -> "Indo para a tela inicial."
@@ -7111,7 +7042,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
      * antes da ação para o toque/rolagem cair no app certo e a leitura
      * da tela não ler a própria faixa.
      */
-    private fun screenControl(command: NexaCommand.ScreenControl) {
+    override fun screenControl(command: NexaCommand.ScreenControl) {
         when (command.action) {
             NexaScreenControl.POWER_OFF, NexaScreenControl.REBOOT -> {
                 pendingPowerAction = command.action
@@ -7264,7 +7195,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             false
         }
 
-    private fun readNotifications() {
+    override fun readNotifications() {
         val service = NexaNotificationService.instance()
         if (service == null) {
             respond(
@@ -7304,7 +7235,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         )
     }
 
-    private fun clearNotifications() {
+    override fun clearNotifications() {
         val service = NexaNotificationService.instance()
         if (service == null) {
             respond(
@@ -7328,7 +7259,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         )
     }
 
-    private fun openLatestNotification() {
+    override fun openLatestNotification() {
         val service = NexaNotificationService.instance()
         if (service == null) {
             respond(
@@ -7351,7 +7282,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         )
     }
 
-    private fun darkMode(enabled: Boolean?) {
+    override fun darkMode(enabled: Boolean) {
         // Tema do sistema não é alternável por app comum nas versões novas.
         openSettingsScreen("display")
         respond("Abri as configurações de tela para o modo " +
@@ -7359,7 +7290,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             ". O Android não deixa aplicativo comum trocar o tema do sistema direto.")
     }
 
-    private fun openFiles() {
+    override fun openFiles() {
         val candidates = listOf(
             Intent(Intent.ACTION_VIEW).setDataAndType(
                 Uri.parse("content://com.android.externalstorage.documents/root/primary"),
@@ -7378,7 +7309,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         respond("Não achei um gerenciador de arquivos neste aparelho.")
     }
 
-    private fun storageText(): String {
+    override fun storageText(): String {
         return try {
             val stat = StatFs(Environment.getDataDirectory().path)
             val freeGb = stat.availableBytes / 1_000_000_000.0
@@ -7389,7 +7320,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun openMaps(query: String?) {
+    override fun openMaps(query: String?) {
         val uri = if (query.isNullOrBlank()) "geo:0,0" else "geo:0,0?q=" + Uri.encode(query)
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
@@ -7399,7 +7330,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun routeTo(destination: String) {
+    override fun routeTo(destination: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW,
                 Uri.parse("google.navigation:q=" + Uri.encode(destination))))
@@ -7409,7 +7340,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun requestCurrentLocation() {
+    override fun requestCurrentLocation() {
         val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) {
@@ -7470,13 +7401,13 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun deviceInfoText(): String {
+    override fun deviceInfoText(): String {
         val android = Build.VERSION.RELEASE ?: "?"
         return "Este é um ${Build.MANUFACTURER} ${Build.MODEL}, Android $android. " +
             batteryText() + " " + storageText()
     }
 
-    private fun sensorsText(): String {
+    override fun sensorsText(): String {
         return try {
             val manager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
             val names = manager.getSensorList(Sensor.TYPE_ALL)
@@ -7492,7 +7423,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     // ---- buscas ---------------------------------------------------------------
 
-    private fun webSearch(query: String) {
+    override fun webSearch(query: String) {
         if (query.isBlank()) {
             respond("O que você quer pesquisar?")
             return
@@ -7514,7 +7445,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    private fun youtubeSearch(query: String) {
+    override fun youtubeSearch(query: String) {
         if (query.isBlank()) {
             respond("O que você quer procurar no YouTube?")
             return
@@ -7852,7 +7783,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
      * mídia e acessibilidade para botão visível da tela atual. O que
      * depende da tela só confirma sucesso se o botão foi tocado.
      */
-    private fun youtubeAction(command: NexaCommand.YoutubeAction) {
+    override fun youtubeAction(command: NexaCommand.YoutubeAction) {
         val action = command.action
         when (action) {
             NexaYoutube.OPEN -> openAppByName("youtube")
@@ -8024,25 +7955,90 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
      * Geração RSA fora da main thread.
      */
     private fun loadOrGenerateIdentity() {
-        tvController.init()
+        val cert = prefs.getString(KEY_CERT, null)
+        val key = prefs.getString(KEY_PRIVATE, null)
+        if (cert != null && key != null) {
+            try {
+                tvIdentity = TvIdentity(
+                    Base64.decode(cert, Base64.DEFAULT),
+                    Base64.decode(key, Base64.DEFAULT)
+                )
+                return
+            } catch (_: IllegalArgumentException) {
+                // Base64 corrompido: gera outra identidade (exige parear de novo).
+            }
+        }
+        generateIdentityAsync()
     }
 
+    private fun generateIdentityAsync() {
+        if (identityGenerating) return
+        identityGenerating = true
+        Thread {
+            val identity = TvCertificate.generate("Nexa")
+            prefs.edit()
+                .putString(KEY_CERT, Base64.encodeToString(identity.certificateDer, Base64.NO_WRAP))
+                .putString(KEY_PRIVATE, Base64.encodeToString(identity.privateKeyPkcs8, Base64.NO_WRAP))
+                .apply()
+            tvIdentity = identity
+            runOnUiThread {
+                identityGenerating = false
+                val waiters = identityWaiters.toList()
+                identityWaiters.clear()
+                waiters.forEach { it(identity) }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** Chama [action] na main thread assim que a identidade estiver pronta. */
+    private fun withIdentity(action: (TvIdentity) -> Unit) {
+        val ready = tvIdentity
+        if (ready != null) {
+            action(ready)
+        } else {
+            identityWaiters.add(action)
+            generateIdentityAsync()
+        }
+    }
 
     private fun startTvDiscovery() {
-        tvController.startTvDiscovery()
+        discoveredTvs.clear()
+        renderDiscovered()
+        tvStatusMessage = "Procurando TVs na rede Wi-Fi…"
+        renderTvStatus()
+        if (tvDiscovery == null) {
+            tvDiscovery = TvDiscovery(
+                this,
+                onFound = { name, host, _ ->
+                    runOnUiThread {
+                        if (discoveredTvs[host] != name) {
+                            discoveredTvs[host] = name
+                            renderDiscovered()
+                        }
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        tvStatusMessage = message
+                        renderTvStatus()
+                    }
+                }
+            )
+        }
+        tvDiscovery?.start()
     }
 
     override fun renderDiscovered() {
         discoveredContainer.removeAllViews()
-        for ((host, name) in tvController.discoveredTvs()) {
-            val isPairedHere = tvController.isTvPaired() && tvController.pairedTvHost() == host
+        for ((host, name) in discoveredTvs) {
+            val isPairedHere = isTvPaired() && pairedTvHost() == host
             discoveredContainer.addView(actionButton(
                 "📺 $name ($host)" + if (isPairedHere) " — já pareada, toque para conectar" else " — toque para parear"
             ).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setOnClickListener {
                     manualIpInput.setText(host)
-                    if (isPairedHere) tvController.connectTv() else tvController.startPairing(host, name)
+                    if (isPairedHere) connectTv() else startPairing(host, name)
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -8051,97 +8047,372 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
     }
 
-    // Implementação de TvControllerCallbacks
-    override fun onTvPaired(pairedHost: String, pairedName: String) {
-        // Notificação de TV pareada - pode ser sobrescrito por subclasses
-    }
-
-    override fun onTvConnected() {
-        // Notificação de TV conectada
-    }
-
-    override fun onTvError(message: String) {
-        // Notificação de erro de TV
-    }
-
-    override fun onTvPairingCodeRequested() {
-        // Notificação de código de pareamento
-    }
-
-    override fun onTvForgotten() {
-        // Notificação de TV esquecida
-    }
-
     private fun startPairing(host: String, name: String) {
-        tvController.startPairing(host, name)
+        if (tvState == TvConnectionState.PAIRING ||
+            tvState == TvConnectionState.AWAITING_CODE
+        ) {
+            respond("Já estou pareando. Digite o código que a TV está mostrando.", record = false)
+            return
+        }
+        pendingPairHost = host
+        pendingPairName = name
+        tvDiscovery?.stop()
+        tvStatusMessage = "Pareando com $name… a TV vai mostrar um código."
+        renderTvStatus()
+        withIdentity { identity ->
+            tvClient.startPairing(
+                host = host,
+                identity = identity,
+                clientName = "Nexa",
+                onCodeRequested = {
+                    runOnUiThread {
+                        pairingCodeRow.visibility = View.VISIBLE
+                        pairingCodeInput.text.clear()
+                        pairingCodeInput.requestFocus()
+                        tvStatusMessage =
+                            "Digite o código de 6 caracteres que apareceu na TV."
+                        renderTvStatus()
+                        respond(
+                            "A TV mostrou um código. Digite ele aqui para concluir o pareamento.",
+                            record = false
+                        )
+                    }
+                },
+                onPaired = {
+                    runOnUiThread {
+                        val pairedHost = pendingPairHost ?: host
+                        val pairedName = pendingPairName ?: name
+                        prefs.edit()
+                            .putString(KEY_TV_HOST, pairedHost)
+                            .putString(KEY_TV_NAME, pairedName)
+                            .putBoolean(KEY_TV_PAIRED, true)
+                            .apply()
+                        pairingCodeRow.visibility = View.GONE
+                        tvStatusMessage = null
+                        renderDiscovered()
+                        renderTvStatus()
+                        NexaMemoryStore.add(
+                            this, "dispositivos",
+                            "TV pareada: $pairedName"
+                        )
+                        respond("TV pareada com sucesso! Conectando…", record = false)
+                        connectTv()
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        pairingCodeRow.visibility = View.GONE
+                        tvStatusMessage = "Falha no pareamento: $message"
+                        renderTvStatus()
+                        respond(
+                            "Não consegui parear com a TV: $message. " +
+                                "Confira se ela está ligada e na mesma rede Wi-Fi e tente de novo.",
+                            record = false
+                        )
+                    }
+                }
+            )
+        }
     }
 
     private fun submitPairingCode() {
         val code = pairingCodeInput.text.toString().trim().uppercase(Locale.ROOT)
-        tvController.submitPairingCode(code)
+        if (code.length != 6) {
+            respond("O código da TV tem 6 caracteres. Confira e tente de novo.", record = false)
+            return
+        }
+        if (!tvClient.submitPairingCode(code)) {
+            // Código errado não derruba o pareamento: pode digitar de novo.
+            respond("Esse código não confere com o da TV. Confira e tente de novo.", record = false)
+            pairingCodeInput.text.clear()
+        } else {
+            tvStatusMessage = "Código aceito, concluindo o pareamento…"
+            renderTvStatus()
+        }
     }
 
+    /**
+     * Conecta na TV pareada. Ação única e protegida: chamadas repetidas
+     * enquanto conecta/conectado são ignoradas (sem loop de reconexão);
+     * um watchdog destrava se a TV não responder.
+     */
     private fun connectTv() {
-        tvController.connectTv()
+        val host = pairedTvHost()
+        if (!isTvPaired() || host.isNullOrBlank()) {
+            tvStatusMessage = "Nenhuma TV pareada ainda."
+            renderTvStatus()
+            return
+        }
+        if (tvClient.isConnected || tvConnecting) return
+        tvConnecting = true
+        tvStatusMessage = null
+        renderTvStatus()
+        val attempt = ++tvConnectAttempt
+        withIdentity { identity ->
+            if (attempt != tvConnectAttempt) return@withIdentity
+            tvClient.connect(
+                host = host,
+                identity = identity,
+                packageName = packageName,
+                onConnected = {
+                    runOnUiThread {
+                        tvConnecting = false
+                        tvStatusMessage = null
+                        renderTvStatus()
+                        runPendingTvCommand()
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        tvConnecting = false
+                        tvStatusMessage = message
+                        renderTvStatus()
+                        failPendingTvCommand(
+                            "Não consegui conectar na TV ($message). " +
+                                "Confira se ela está ligada e na mesma rede Wi-Fi."
+                        )
+                    }
+                }
+            )
+        }
+        mainHandler.postDelayed({
+            if (attempt == tvConnectAttempt && tvConnecting && !tvClient.isConnected) {
+                tvConnecting = false
+                tvClient.disconnect()
+                tvStatusMessage = "A TV não respondeu à conexão."
+                renderTvStatus()
+                failPendingTvCommand(
+                    "A TV não respondeu. Confira se ela está ligada e na mesma rede Wi-Fi."
+                )
+            }
+        }, TV_CONNECT_WATCHDOG_MS)
     }
 
     private fun forgetTv() {
-        tvController.forgetTv()
+        tvConnectAttempt++
+        tvConnecting = false
+        pendingTvCommands.clear()
+        tvClient.disconnect()
+        // A identidade (certificado) fica: parear de novo com a mesma TV
+        // continua reconhecido por ela. Só esquecemos qual TV era.
+        prefs.edit()
+            .remove(KEY_TV_HOST)
+            .remove(KEY_TV_NAME)
+            .putBoolean(KEY_TV_PAIRED, false)
+            .apply()
+        pairingCodeRow.visibility = View.GONE
+        tvStatusMessage = null
+        renderDiscovered()
+        renderTvStatus()
+        respond("TV esquecida. Para controlar de novo, busque e pareie outra vez.", record = false)
     }
 
     /** Só desenha o estado — nunca dispara conexão (guarda anti-loop). */
     override fun renderTvStatus() {
         if (!::tvStatusView.isInitialized) return
-        val name = tvController.pairedTvName()
-        val host = tvController.pairedTvHost()
+        val name = pairedTvName()
+        val host = pairedTvHost()
         val base = when {
-            tvController.isTvConnected() -> {
+            tvClient.isConnected -> {
                 val extras = mutableListOf<String>()
-                tvController.tvClient()?.isPoweredOn?.let { extras.add(if (it) "ligada" else "desligada") }
-                tvController.tvClient()?.volume?.let {
+                tvClient.isPoweredOn?.let { extras.add(if (it) "ligada" else "desligada") }
+                tvClient.volume?.let {
                     extras.add("volume ${it.level}/${it.max}" + if (it.muted) " (mudo)" else "")
                 }
                 "Conectada: ${name ?: "TV"} ($host)" +
                     if (extras.isEmpty()) "" else " — " + extras.joinToString(", ")
             }
-            tvController.tvState() == TvConnectionState.PAIRING -> "Pareando…"
-            tvController.tvState() == TvConnectionState.AWAITING_CODE -> "Aguardando o código da TV…"
-            tvController.isTvConnecting() || tvController.tvState() == TvConnectionState.CONNECTING ->
+            tvState == TvConnectionState.PAIRING -> "Pareando…"
+            tvState == TvConnectionState.AWAITING_CODE -> "Aguardando o código da TV…"
+            tvConnecting || tvState == TvConnectionState.CONNECTING ->
                 "Conectando em ${name ?: "TV"} ($host)…"
-            tvController.isTvPaired() -> "Pareada: ${name ?: "TV"} ($host) — desconectada no momento."
+            isTvPaired() -> "Pareada: ${name ?: "TV"} ($host) — desconectada no momento."
             else -> "Nenhuma TV pareada. Busque na rede ou digite o IP para parear."
         }
-        tvStatusView.text = if (tvController.tvStatusMessage().isNullOrBlank()) {
+        tvStatusView.text = if (tvStatusMessage.isNullOrBlank()) {
             base
         } else {
-            "$base\n${tvController.tvStatusMessage()}"
+            "$base\n${tvStatusMessage}"
         }
         tvConnectButton.visibility =
-            if (tvController.isTvPaired() && !tvController.isTvConnected() && !tvController.isTvConnecting()) View.VISIBLE else View.GONE
-        forgetTvButton.visibility = if (tvController.isTvPaired()) View.VISIBLE else View.GONE
+            if (isTvPaired() && !tvClient.isConnected && !tvConnecting) View.VISIBLE else View.GONE
+        forgetTvButton.visibility = if (isTvPaired()) View.VISIBLE else View.GONE
     }
 
     // ========================================================================
     // TV: executar comando (com fila de um comando enquanto conecta)
     // ========================================================================
 
-    private fun executeTvCommand(command: NexaCommand) {
-        tvController.executeTvCommand(command)
+    override fun executeTvCommand(command: NexaCommand) {
+        if (tvClient.isConnected) {
+            respond(performTvCommand(command))
+            return
+        }
+        if (!isTvPaired()) {
+            respond(
+                if (stripMode) {
+                    "Você ainda não pareou uma TV. Abra o Nexa e pareie na " +
+                        "aba TV primeiro."
+                } else {
+                    "Você ainda não pareou uma TV. Na aba TV, aqui embaixo, " +
+                        "toque em “Buscar TVs na rede” e pareie a sua TV primeiro."
+                }
+            )
+            return
+        }
+        // Desconectado mas pareado: tenta conectar uma vez e enfileira o
+        // comando para executar assim que a sessão abrir (com timeout).
+        pendingTvCommands.addLast(command)
+        pendingTvHeard = lastHeard
+        val token = ++pendingTvToken
+        respond("Conectando na TV…", record = false)
+        connectTv()
+        mainHandler.postDelayed({
+            if (token == pendingTvToken && pendingTvCommands.isNotEmpty()) {
+                pendingTvCommands.clear()
+                respond(
+                    "Não consegui conectar na TV a tempo. Confira se ela está " +
+                        "ligada e na mesma rede Wi-Fi e tente de novo.",
+                    heard = pendingTvHeard
+                )
+            }
+        }, TV_COMMAND_TIMEOUT_MS)
     }
 
     private fun runPendingTvCommand() {
-        tvController.runPendingTvCommand()
+        if (pendingTvCommands.isEmpty()) return
+        val queued = pendingTvCommands.toList()
+        pendingTvCommands.clear()
+        pendingTvToken++
+        // Em sequência com respiro: a TV perde teclas rápidas demais.
+        queued.forEachIndexed { index, command ->
+            mainHandler.postDelayed({
+                respond(performTvCommand(command), heard = pendingTvHeard)
+            }, index * 700L)
+        }
     }
 
     private fun failPendingTvCommand(message: String) {
-        tvController.failPendingTvCommand(message)
+        if (pendingTvCommands.isEmpty()) return
+        pendingTvCommands.clear()
+        pendingTvToken++
+        respond(message, heard = pendingTvHeard)
     }
 
+    /** Envia a tecla repetida com respiro entre os toques (a TV perde teclas rápidas demais). */
     private fun sendKeyRepeated(keyCode: Int, times: Int) {
-        tvController.sendKeyRepeated(keyCode, times)
+        val count = times.coerceIn(1, MAX_VOLUME_STEPS)
+        for (i in 0 until count) {
+            if (i == 0) {
+                tvClient.sendKey(keyCode)
+            } else {
+                mainHandler.postDelayed({ tvClient.sendKey(keyCode) }, i * KEY_REPEAT_INTERVAL_MS)
+            }
+        }
     }
 
-    private fun performTvCommand(command: NexaCommand): String = tvController.performTvCommand(command)
+    /** Executa já conectado e devolve a resposta falada. */
+    private fun performTvCommand(command: NexaCommand): String = when (command) {
+        is NexaCommand.TvPower -> {
+            val wanted = command.turnOn
+            val current = tvClient.isPoweredOn
+            when {
+                wanted != null && current == wanted ->
+                    if (wanted) "A TV já está ligada." else "A TV já está desligada."
+                else -> {
+                    tvClient.sendKey(KEY_POWER)
+                    when (wanted) {
+                        true -> "Ligando a TV."
+                        false -> "Desligando a TV."
+                        null -> "Alternando a TV (ligar/desligar)."
+                    }
+                }
+            }
+        }
+        is NexaCommand.TvVolumeUp -> {
+            sendKeyRepeated(KEY_VOLUME_UP, command.steps)
+            if (command.steps <= 1) "Aumentando o volume da TV."
+            else "Aumentando o volume da TV em ${command.steps}."
+        }
+        is NexaCommand.TvVolumeDown -> {
+            sendKeyRepeated(KEY_VOLUME_DOWN, command.steps)
+            if (command.steps <= 1) "Diminuindo o volume da TV."
+            else "Diminuindo o volume da TV em ${command.steps}."
+        }
+        is NexaCommand.TvMute -> {
+            tvClient.sendKey(KEY_MUTE)
+            "Alternando o mudo da TV."
+        }
+        is NexaCommand.TvVolumeSet -> {
+            val volume = tvClient.volume
+            if (volume == null) {
+                "Ainda não sei o volume atual da TV, então não consigo ajustar " +
+                    "para ${command.level}. Tente “aumenta o volume” ou espere " +
+                    "uns segundos e peça de novo."
+            } else {
+                val target = command.level.coerceIn(0, volume.max)
+                val diff = target - volume.level
+                when {
+                    diff == 0 -> "O volume da TV já está em $target."
+                    diff > 0 -> {
+                        sendKeyRepeated(KEY_VOLUME_UP, diff)
+                        "Colocando o volume da TV em $target."
+                    }
+                    else -> {
+                        sendKeyRepeated(KEY_VOLUME_DOWN, -diff)
+                        "Colocando o volume da TV em $target."
+                    }
+                }
+            }
+        }
+        is NexaCommand.TvChannelUp -> {
+            sendKeyRepeated(KEY_CHANNEL_UP, command.steps)
+            "Canal para cima na TV."
+        }
+        is NexaCommand.TvChannelDown -> {
+            sendKeyRepeated(KEY_CHANNEL_DOWN, command.steps)
+            "Canal para baixo na TV."
+        }
+        is NexaCommand.TvOpenApp -> {
+            val (link, displayName) = when (command.app) {
+                "netflix" -> "netflix://" to "Netflix"
+                "youtube" -> "https://www.youtube.com" to "YouTube"
+                "prime" -> "https://app.primevideo.com" to "Prime Video"
+                else -> command.app to command.app
+            }
+            if (tvClient.launchAppLink(link)) {
+                "Abrindo $displayName na TV."
+            } else {
+                "Não consegui abrir o $displayName na TV agora."
+            }
+        }
+        is NexaCommand.TvHome -> {
+            tvClient.sendKey(KEY_HOME)
+            "Tela inicial da TV."
+        }
+        is NexaCommand.TvBack -> {
+            tvClient.sendKey(KEY_BACK)
+            "Voltando na TV."
+        }
+        is NexaCommand.TvPause -> {
+            tvClient.sendKey(KEY_PAUSE)
+            "Pausando na TV."
+        }
+        is NexaCommand.TvPlay -> {
+            tvClient.sendKey(KEY_PLAY)
+            "Continuando na TV."
+        }
+        else -> "Esse comando não é da TV."
+    }
+
+    /** Para a fala atual (delegado para [NexaTtsManager]). */
+    protected fun stopTts() = NexaTtsManager.stop()
 }
 
+/**
+ * TTS compartilhado por tela completa e faixa inferior, com contexto do
+ * aplicativo: a faixa pode fechar enquanto a resposta ainda é falada.
+ * Se a voz ainda estiver inicializando, guarda a última frase e fala
+ * assim que ficar pronta (antes, resposta rápida podia ficar muda).
+ */
 
