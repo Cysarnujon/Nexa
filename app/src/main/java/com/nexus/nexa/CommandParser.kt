@@ -400,15 +400,13 @@ object CommandParser {
                 tokens.getOrNull(end) in setOf("hora", "horas") -> {
                     end++
                     if (tokens.getOrNull(end) == "e") {
-                        parseMinutePart(tokens, end + 1)?.let {
-                            minute = it.first; end = it.second
-                        }
+                        val parsed = parseMinutePart(tokens, end + 1) ?: continue
+                        minute = parsed.first; end = parsed.second
                     }
                 }
                 tokens.getOrNull(end) == "e" && isMinutePartStart(tokens, end + 1) -> {
-                    parseMinutePart(tokens, end + 1)?.let {
-                        minute = it.first; end = it.second
-                    }
+                    val parsed = parseMinutePart(tokens, end + 1) ?: continue
+                    minute = parsed.first; end = parsed.second
                 }
                 tokens[i].toIntOrNull() != null &&
                     tokens.getOrNull(end)?.toIntOrNull() != null -> {
@@ -770,7 +768,7 @@ object CommandParser {
                 return task(NexaAppMaps.APP_CLOCK, NexaAppMaps.OPEN_ALARMS)
             }
             if (text.contains("timer") || text.contains("temporizador")) {
-                val duration = parseDuration(tokens)
+                val duration = AlarmTimerParser.parseDuration(tokens)
                 if (duration != null && duration.seconds > 0) {
                     return task(
                         NexaAppMaps.APP_CLOCK, NexaAppMaps.CREATE_TIMER,
