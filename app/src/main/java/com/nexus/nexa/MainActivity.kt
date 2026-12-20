@@ -140,7 +140,7 @@ open class MainActivity : AppCompatActivity(),
 
     override val context: Context = this
     override val mainHandler = Handler(Looper.getMainLooper())
-    override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
+    override val prefs: SharedPreferences = getSharedPreferences(PREFS, MODE_PRIVATE)
     private val commandExecutor = NexaCommandExecutor(this)
 
     // ---- views -------------------------------------------------------------
@@ -288,7 +288,6 @@ open class MainActivity : AppCompatActivity(),
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         loadUnknownPhrases()
         routines = NexaRoutineStore.loadRoutines(this)
         schedules = NexaRoutineStore.loadSchedules(this)
@@ -3027,7 +3026,7 @@ open class MainActivity : AppCompatActivity(),
      * progresso e falando só o resumo final. Passo que falhar (resposta de
      * erro ou frase não entendida) não cancela os seguintes.
      */
-    private fun runRoutine(
+    override fun runRoutine(
         routine: NexaRoutine,
         depth: Int = 0,
         onDone: ((List<String>) -> Unit)? = null
@@ -6267,7 +6266,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- ligar para contato ---------------------------------------------------
 
-    private fun requestCallContact(name: String) = requestContact(name, "call", null)
+    override fun requestCallContact(name: String) = requestContact(name, "call", null)
 
     override fun requestContact(name: String, action: String, smsMessage: String?) {
         if (name.isBlank()) {
@@ -6366,7 +6365,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    override fun callContact(name: String) {
+    private fun callContact(name: String) {
         val wanted = CommandParser.normalize(name)
         Thread {
             var exactName: String? = null
@@ -7043,7 +7042,7 @@ open class MainActivity : AppCompatActivity(),
      * antes da ação para o toque/rolagem cair no app certo e a leitura
      * da tela não ler a própria faixa.
      */
-    private fun screenControl(command: NexaCommand.ScreenControl) {
+    override fun screenControl(command: NexaCommand.ScreenControl) {
         when (command.action) {
             NexaScreenControl.POWER_OFF, NexaScreenControl.REBOOT -> {
                 pendingPowerAction = command.action
@@ -7424,7 +7423,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- buscas ---------------------------------------------------------------
 
-    private fun webSearch(query: String) {
+    override fun webSearch(query: String) {
         if (query.isBlank()) {
             respond("O que você quer pesquisar?")
             return
@@ -7446,7 +7445,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun youtubeSearch(query: String) {
+    override fun youtubeSearch(query: String) {
         if (query.isBlank()) {
             respond("O que você quer procurar no YouTube?")
             return
@@ -7784,7 +7783,7 @@ open class MainActivity : AppCompatActivity(),
      * mídia e acessibilidade para botão visível da tela atual. O que
      * depende da tela só confirma sucesso se o botão foi tocado.
      */
-    private fun youtubeAction(command: NexaCommand.YoutubeAction) {
+    override fun youtubeAction(command: NexaCommand.YoutubeAction) {
         val action = command.action
         when (action) {
             NexaYoutube.OPEN -> openAppByName("youtube")
@@ -8029,7 +8028,7 @@ open class MainActivity : AppCompatActivity(),
         tvDiscovery?.start()
     }
 
-    private fun renderDiscovered() {
+    override fun renderDiscovered() {
         discoveredContainer.removeAllViews()
         for ((host, name) in discoveredTvs) {
             val isPairedHere = isTvPaired() && pairedTvHost() == host
@@ -8209,7 +8208,7 @@ open class MainActivity : AppCompatActivity(),
     }
 
     /** Só desenha o estado — nunca dispara conexão (guarda anti-loop). */
-    private fun renderTvStatus() {
+    override fun renderTvStatus() {
         if (!::tvStatusView.isInitialized) return
         val name = pairedTvName()
         val host = pairedTvHost()
@@ -8244,7 +8243,7 @@ open class MainActivity : AppCompatActivity(),
     // TV: executar comando (com fila de um comando enquanto conecta)
     // ========================================================================
 
-    private fun executeTvCommand(command: NexaCommand) {
+    override fun executeTvCommand(command: NexaCommand) {
         if (tvClient.isConnected) {
             respond(performTvCommand(command))
             return

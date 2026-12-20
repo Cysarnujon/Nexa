@@ -1,7 +1,7 @@
 package com.nexus.nexa
 
 import android.content.Context
-import com.nexus.nexa.NexaAppAutomation.NexaAppTask
+import com.nexus.nexa.NexaAppTask
 
 /**
  * Callbacks que o [NexaCommandExecutor] precisa para executar comandos
@@ -49,7 +49,7 @@ interface CommandExecutorCallbacks {
     fun darkMode(enabled: Boolean)
     fun openFiles()
     fun storageText(): String
-    fun openMaps(query: String)
+    fun openMaps(query: String?)
     fun routeTo(destination: String)
     fun requestCurrentLocation()
     fun deviceInfoText(): String
@@ -69,7 +69,7 @@ interface CommandExecutorCallbacks {
     /** Lista de rotinas salvas (para busca por nome falado). */
     val routines: List<NexaRoutine>
 
-    fun runRoutine(routine: NexaRoutine)
+    fun runRoutine(routine: NexaRoutine, depth: Int = 0, onDone: ((List<String>) -> Unit)? = null)
     fun scheduleRoutineByVoice(command: NexaCommand.ScheduleRoutine)
 
     // ========================================================================

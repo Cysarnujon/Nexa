@@ -161,7 +161,7 @@ class NexaCommandExecutor(private val callbacks: CommandExecutorCallbacks) {
 
             // ---- Rotinas ---------------------------------------------------
             is NexaCommand.RunRoutine -> {
-                val routine = callbacks.routines.find { it.spokenName.equals(command.name, ignoreCase = true) }
+                val routine = callbacks.routines.find { it.name.equals(command.name, ignoreCase = true) }
                 if (routine != null) {
                     callbacks.runRoutine(routine)
                 } else {
@@ -304,7 +304,7 @@ class NexaCommandExecutor(private val callbacks: CommandExecutorCallbacks) {
                 val phrase = command.original.ifBlank { "" }
                 // Rotina própria pelo nome falado ("cheguei em casa").
                 val routine = callbacks.routines.find {
-                    it.spokenName.equals(phrase, ignoreCase = true)
+                    it.name.equals(phrase, ignoreCase = true)
                 }
                 if (routine != null) {
                     callbacks.runRoutine(routine)
