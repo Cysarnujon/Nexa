@@ -8047,7 +8047,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }))
+            ).apply { bottomMargin = dp(8) })
         }
     }
 
