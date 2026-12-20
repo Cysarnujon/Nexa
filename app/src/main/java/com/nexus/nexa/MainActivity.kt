@@ -8142,6 +8142,5 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     }
 
     private fun performTvCommand(command: NexaCommand): String = tvController.performTvCommand(command)
- * assim que ficar pronta (antes, resposta rápida podia ficar muda).
- */
+
 

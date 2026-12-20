@@ -313,18 +313,19 @@ class NexaTvController(
         if (host == null || name == null) {
             callbacks.respond(
                 "Não há pareamento em andamento. Toque em uma TV descoberta para começar.",
-                record = false
+                record = false,
+                speakText = null,
+                heard = null
             )
             return
         }
-        tvClient.submitPairingCode(host, trimmed)
+        tvClient.submitPairingCode(trimmed)
     }
 
     /** Cancela o pareamento em andamento. */
     fun cancelPairing() {
         tvConnectAttempt++
         tvConnecting = false
-        tvClient.stopPairing()
         tvStatusMessage = null
         callbacks.renderTvStatus()
     }
@@ -347,7 +348,7 @@ class NexaTvController(
             tvClient.connect(
                 host = host,
                 identity = identity,
-                packageName = callbacks.packageName,
+                packageName = packageName,
                 onConnected = {
                     callbacks.mainHandler.post {
                         tvConnecting = false
