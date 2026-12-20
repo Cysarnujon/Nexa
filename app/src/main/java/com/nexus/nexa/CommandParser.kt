@@ -269,6 +269,12 @@ object CommandParser {
         return null
     }
 
+    private fun stripLeadingWords(tokens: List<String>, words: Set<String>): List<String> {
+        var i = 0
+        while (i < tokens.size && tokens[i] in words) i++
+        return tokens.drop(i)
+    }
+
     // ---------------------------------------------------------- rotinas
 
     /** Modos embutidos reconhecidos direto no parser. */
