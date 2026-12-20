@@ -13,9 +13,9 @@ name: Gerar APK Nexa
 
 on:
   push:
-    branches: [ main, master, 'feature/**' ]
+    branches: [ main, master, 'feature/**', 'refactor/**' ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, 'feature/**', 'refactor/**', 'feat/estruturacao-projeto-android' ]
   workflow_dispatch:
 
 concurrency:
