@@ -275,6 +275,43 @@ object CommandParser {
         return tokens.drop(i)
     }
 
+    private val NUMBER_WORDS: Map<String, Int> = mapOf(
+        "zero" to 0, "um" to 1, "uma" to 1, "dois" to 2, "duas" to 2, "tres" to 3,
+        "quatro" to 4, "cinco" to 5, "seis" to 6, "sete" to 7, "oito" to 8,
+        "nove" to 9, "dez" to 10, "onze" to 11, "doze" to 12, "treze" to 13,
+        "quatorze" to 14, "catorze" to 14, "quinze" to 15, "dezesseis" to 16,
+        "dezessete" to 17, "dezoito" to 18, "dezenove" to 19, "vinte" to 20,
+        "trinta" to 30, "quarenta" to 40, "cinquenta" to 50, "sessenta" to 60,
+        "setenta" to 70, "oitenta" to 80, "noventa" to 90, "cem" to 100, "cento" to 100
+    )
+
+    /** Número (dígitos ou extenso, incl. composto "vinte e três") em [i]. Retorna valor to tokens consumidos. */
+    private fun parseNumberAt(tokens: List<String>, i: Int): Pair<Int, Int>? {
+        if (i !in tokens.indices) return null
+        val token = tokens[i]
+        token.toIntOrNull()?.let { return it to 1 }
+        val value = NUMBER_WORDS[token] ?: return null
+        // Composto: dezena + "e" + unidade ("vinte e tres", "quarenta e cinco").
+        if (value in 20..90 && value % 10 == 0 && i + 2 < tokens.size && tokens[i + 1] == "e") {
+            val unit = NUMBER_WORDS[tokens[i + 2]]
+            if (unit != null && unit in 1..9) return (value + unit) to 3
+        }
+        return value to 1
+    }
+
+    private fun isMinutePartStart(tokens: List<String>, i: Int): Boolean =
+        tokens.getOrNull(i) == "meia" || parseNumberAt(tokens, i) != null
+
+    /** Parte dos minutos após o "e": "meia" (:30), "um quarto" (:15) ou número [minutos]. */
+    private fun parseMinutePart(tokens: List<String>, i: Int): Pair<Int, Int>? {
+        if (tokens.getOrNull(i) == "meia") return 30 to (i + 1)
+        if (tokens.getOrNull(i) == "um" && tokens.getOrNull(i + 1) == "quarto") return 15 to (i + 2)
+        val (minute, used) = parseNumberAt(tokens, i) ?: return null
+        var end = i + used
+        if (tokens.getOrNull(end) in setOf("minuto", "minutos")) end++
+        return minute to end
+    }
+
     // ---------------------------------------------------------- rotinas
 
     /** Modos embutidos reconhecidos direto no parser. */
