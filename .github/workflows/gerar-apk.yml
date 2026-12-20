@@ -1,21 +1,21 @@
 name: Gerar APK Nexa
-# Nexa v1: assistente pessoal Android por comandos de regra em pt-BR.
-# O repositório guarda só os .kt na raiz (+ tests/); este workflow monta
-# o projeto Gradle em app/, gera manifest/widget/ícones e compila o APK.
-# A palavra de ativação usa sherpa-onnx (detector local/offline): o AAR
-# (~56 MB) e o modelo KWS (~17 MB) NÃO ficam no repositório — são
+# Nexa: assistente pessoal Android por comandos de regra em pt-BR.
+# O repositório guarda todo o projeto Android (app/, build.gradle.kts,
+# AndroidManifest.xml, res/, testes). Os únicos artefatos que NÃO ficam no
+# repositório são o AAR do sherpa-onnx (~56 MB) e o modelo KWS (~17 MB),
 # baixados dos releases oficiais com cache e injetados no build
-# (classes.jar em app/libs/, .so ARM em app/src/main/jniLibs/ e
-# modelo em app/src/main/assets/kws/). Licenças: sherpa-onnx e o
-# modelo Apache-2.0, onnxruntime MIT.
+# (classes.jar em app/libs/, .so ARM em app/src/main/jniLibs/,
+# modelo em app/src/main/assets/kws/).
+# Ícones PNG de fallback (pré-Android 8) são rasterizados em Python puro
+# no CI a partir do mesmo desenho do vetor ic_nexa.xml.
+#
+# Licenças: sherpa-onnx e o modelo KWS (Apache-2.0), onnxruntime (MIT).
 
 on:
   push:
     branches: [ main, master, 'feature/**' ]
   workflow_dispatch:
 
-# Se um push novo chegar com build rodando, cancela o antigo:
-# só o APK mais recente interessa.
 concurrency:
   group: gerar-apk-nexa
   cancel-in-progress: true
@@ -23,7 +23,8 @@ concurrency:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+
     steps:
       - name: Baixar repositório
         uses: actions/checkout@v4
@@ -39,17 +40,13 @@ jobs:
         with:
           packages: platform-tools
 
-      # Reaproveita Gradle e dependências já baixados nos builds
-      # anteriores, em vez de baixar tudo de novo a cada push.
-      # A chave muda quando este arquivo muda (é aqui que as
-      # dependências estão declaradas).
       - name: Cache do Gradle e das dependências
         uses: actions/cache@v4
         with:
           path: |
             gradle-8.9
             ~/.gradle/caches
-          key: gradle-nexa-${{ hashFiles('.github/workflows/gerar-apk.yml') }}
+          key: gradle-nexa-${{ hashFiles('build.gradle.kts', 'app/build.gradle.kts', '.github/workflows/gerar-apk.yml') }}
           restore-keys: |
             gradle-nexa-
 
@@ -60,591 +57,11 @@ jobs:
             unzip -q gradle.zip
           fi
 
-      # Cache próprio do sherpa-onnx + modelo KWS (~73 MB no total):
-      # chave fixa por versão, para mudar texto/código não baixar de
-      # novo. Só baixa na primeira vez (ou se a versão mudar aqui).
       - name: Cache do sherpa-onnx e do modelo da palavra-chave
         uses: actions/cache@v4
         with:
           path: .cache-sherpa
           key: sherpa-onnx-2.0.4-kws-zipformer-gigaspeech-3.3M-2024-01-01-v1
-
-      - name: Montar projeto Android
-        run: |
-          set -euo pipefail
-          mkdir -p app/src/main/java/com/nexus/nexa
-          mkdir -p app/src/main/res/layout
-          mkdir -p app/src/main/res/xml
-          mkdir -p app/src/main/res/drawable
-          mkdir -p app/src/main/res/values
-          mkdir -p app/src/main/res/mipmap-anydpi-v26
-          mkdir -p app/src/test/java/com/nexus/nexa
-
-          cp MainActivity.kt app/src/main/java/com/nexus/nexa/MainActivity.kt
-          cp NexaUi.kt app/src/main/java/com/nexus/nexa/NexaUi.kt
-          cp NexaHomeUi.kt app/src/main/java/com/nexus/nexa/NexaHomeUi.kt
-          cp NexaStripActivity.kt app/src/main/java/com/nexus/nexa/NexaStripActivity.kt
-          cp CommandParser.kt app/src/main/java/com/nexus/nexa/CommandParser.kt
-          cp NexaCommandLibrary.kt app/src/main/java/com/nexus/nexa/NexaCommandLibrary.kt
-          cp NexaRoutines.kt app/src/main/java/com/nexus/nexa/NexaRoutines.kt
-          cp NexaMusic.kt app/src/main/java/com/nexus/nexa/NexaMusic.kt
-          cp NexaMemory.kt app/src/main/java/com/nexus/nexa/NexaMemory.kt
-          cp NexaCustomActions.kt app/src/main/java/com/nexus/nexa/NexaCustomActions.kt
-          cp NexaWakeWord.kt app/src/main/java/com/nexus/nexa/NexaWakeWord.kt
-          cp NexaAutomations.kt app/src/main/java/com/nexus/nexa/NexaAutomations.kt
-          cp NexaQuestions.kt app/src/main/java/com/nexus/nexa/NexaQuestions.kt
-          cp NexaYoutube.kt app/src/main/java/com/nexus/nexa/NexaYoutube.kt
-          cp NexaAi.kt app/src/main/java/com/nexus/nexa/NexaAi.kt
-          cp NexaAppAutomation.kt app/src/main/java/com/nexus/nexa/NexaAppAutomation.kt
-          cp NexaAssistantService.kt app/src/main/java/com/nexus/nexa/NexaAssistantService.kt
-          cp NexaScreenControl.kt app/src/main/java/com/nexus/nexa/NexaScreenControl.kt
-          cp TvProtocol.kt app/src/main/java/com/nexus/nexa/TvProtocol.kt
-          cp TvClient.kt app/src/main/java/com/nexus/nexa/TvClient.kt
-          cp NexaWidget.kt app/src/main/java/com/nexus/nexa/NexaWidget.kt
-          cp NexaAccessibilityService.kt app/src/main/java/com/nexus/nexa/NexaAccessibilityService.kt
-          cp NexaNotificationService.kt app/src/main/java/com/nexus/nexa/NexaNotificationService.kt
-          cp tests/CommandParserTest.kt app/src/test/java/com/nexus/nexa/CommandParserTest.kt
-
-          cat << 'EOF' > gradle.properties
-          android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx2048m
-          org.gradle.caching=true
-          org.gradle.parallel=true
-          EOF
-
-          cat << 'EOF' > settings.gradle.kts
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "Nexa"
-          include(":app")
-          EOF
-
-          cat << 'EOF' > build.gradle.kts
-          plugins {
-              id("com.android.application") version "8.7.3" apply false
-              id("org.jetbrains.kotlin.android") version "2.1.0" apply false
-          }
-          EOF
-
-          cat << 'EOF' > app/build.gradle.kts
-          plugins {
-              id("com.android.application")
-              id("org.jetbrains.kotlin.android")
-          }
-          android {
-              namespace = "com.nexus.nexa"
-              compileSdk = 35
-              defaultConfig {
-                  applicationId = "com.nexus.nexa"
-                  minSdk = 24
-                  targetSdk = 35
-                  versionCode = 1
-                  versionName = "1.0"
-                  // sherpa-onnx traz .so para 4 arquiteturas; o APK só
-                  // precisa das ARM (celulares do Fernando), cortando
-                  // x86/x86_64 para não inflar o APK à toa.
-                  ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-              }
-              buildTypes {
-                  getByName("release") {
-                      isMinifyEnabled = false
-                      signingConfig = signingConfigs.getByName("debug")
-                  }
-              }
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-              kotlinOptions { jvmTarget = "17" }
-          }
-          // Com o log resumido (-q), garante que teste que falhar
-          // continue aparecendo pelo nome no registro.
-          tasks.withType<Test> {
-              testLogging {
-                  events("failed")
-                  exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-              }
-          }
-          dependencies {
-              // Detector local da palavra-chave (baixado no passo
-              // seguinte, fora do repositório). NÃO é o AAR direto:
-              // o passo de download extrai o classes.jar dele para
-              // app/libs/ e as bibliotecas nativas (.so) para
-              // app/src/main/jniLibs/. Depender do AAR local via
-              // files(...) quebrou o passo de testes no CI (run
-              // #27); jar puro entra no classpath de compilação e
-              // de teste sem depender da transformação de AAR do
-              // AGP, e os .so são empacotados pelo jniLibs.
-              implementation(files("libs/sherpa-onnx-classes.jar"))
-              implementation("androidx.core:core-ktx:1.15.0")
-              implementation("androidx.appcompat:appcompat:1.7.0")
-              implementation("androidx.activity:activity-ktx:1.9.3")
-              testImplementation("junit:junit:4.13.2")
-              // Explícito também nos testes: o teste da palavra de
-              // ativação referencia NexaWakeWordConfig, no mesmo
-              // arquivo que importa o sherpa-onnx.
-              testImplementation(files("libs/sherpa-onnx-classes.jar"))
-          }
-          EOF
-
-          cat << 'EOF' > app/src/main/res/values/colors.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="nexa_bg">#0B1220</color>
-              <color name="nexa_surface">#131F33</color>
-              <color name="nexa_accent">#2DD4BF</color>
-          </resources>
-          EOF
-
-          # Tema da faixa inferior: janela translúcida sem fundo nem
-          # escurecimento, para flutuar sobre o aplicativo atual.
-          # Precisa descender de AppCompat (a faixa herda da tela
-          # principal); Theme.Translucent do Android quebra o AppCompat.
-          cat << 'EOF' > app/src/main/res/values/themes.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="Theme.Nexa.Strip" parent="Theme.AppCompat.NoActionBar">
-                  <item name="android:windowIsTranslucent">true</item>
-                  <item name="android:windowBackground">@android:color/transparent</item>
-                  <item name="android:windowNoTitle">true</item>
-                  <item name="android:windowDisablePreview">true</item>
-                  <item name="android:backgroundDimEnabled">false</item>
-              </style>
-          </resources>
-          EOF
-
-          # Ícone vetorial do Nexa: círculo verde-água com microfone branco.
-          # Serve de foreground do adaptive icon, ícone do tile e do widget.
-          cat << 'EOF' > app/src/main/res/drawable/ic_nexa.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path
-                  android:fillColor="#2DD4BF"
-                  android:pathData="M22,54 a32,32 0 1,1 64,0 a32,32 0 1,1 -64,0 Z" />
-              <path
-                  android:fillColor="#FFFFFF"
-                  android:pathData="M47,39 v12 a7,7 0 0,0 14,0 v-12 a7,7 0 0,0 -14,0 Z" />
-              <path
-                  android:fillColor="@android:color/transparent"
-                  android:strokeColor="#FFFFFF"
-                  android:strokeWidth="4"
-                  android:strokeLineCap="round"
-                  android:pathData="M40,52 a14,14 0 0,0 28,0" />
-              <path
-                  android:fillColor="@android:color/transparent"
-                  android:strokeColor="#FFFFFF"
-                  android:strokeWidth="4"
-                  android:strokeLineCap="round"
-                  android:pathData="M54,66 v8" />
-              <path
-                  android:fillColor="@android:color/transparent"
-                  android:strokeColor="#FFFFFF"
-                  android:strokeWidth="4"
-                  android:strokeLineCap="round"
-                  android:pathData="M44,78 h20" />
-          </vector>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@color/nexa_bg" />
-              <foreground android:drawable="@drawable/ic_nexa" />
-          </adaptive-icon>
-          EOF
-
-          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
-             app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
-
-          # Fundo arredondado do widget.
-          cat << 'EOF' > app/src/main/res/drawable/widget_nexa_bg.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <shape xmlns:android="http://schemas.android.com/apk/res/android"
-              android:shape="rectangle">
-              <corners android:radius="20dp" />
-              <solid android:color="@color/nexa_surface" />
-              <stroke android:width="1dp" android:color="#2DD4BF" />
-          </shape>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/layout/widget_nexa.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-              android:id="@+id/widget_root"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent"
-              android:background="@drawable/widget_nexa_bg"
-              android:gravity="center_vertical"
-              android:orientation="horizontal"
-              android:padding="14dp">
-              <ImageView
-                  android:layout_width="44dp"
-                  android:layout_height="44dp"
-                  android:contentDescription="Nexa"
-                  android:src="@drawable/ic_nexa" />
-              <LinearLayout
-                  android:layout_width="wrap_content"
-                  android:layout_height="wrap_content"
-                  android:layout_marginStart="12dp"
-                  android:orientation="vertical">
-                  <TextView
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:text="Nexa"
-                      android:textColor="#F1F5F9"
-                      android:textSize="18sp"
-                      android:textStyle="bold" />
-                  <TextView
-                      android:layout_width="wrap_content"
-                      android:layout_height="wrap_content"
-                      android:text="Toque e fale"
-                      android:textColor="#94A3B8"
-                      android:textSize="13sp" />
-              </LinearLayout>
-          </LinearLayout>
-          EOF
-
-          cat << 'EOF' > app/src/main/res/values/strings.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <string name="nexa_accessibility_description">Segurar o botão de volume (tela ligada) acorda o Nexa já ouvindo, e comandos de voz como voltar, tela inicial, capturar a tela e bloquear a tela funcionam em qualquer aplicativo. Para comandos dentro de aplicativos mapeados (Google Agenda, Relógio, Google Keep e YouTube, ex.: criar evento, anotar no Keep, cronômetro, curtir vídeo), o Nexa lê os rótulos dos botões da tela atual só no momento do comando, toca por você e não guarda conteúdo da tela. Se você pedir para gravar um caminho, ele guarda só os rótulos dos botões que você tocar, até você mandar parar. Comandos de controle de tela (rolar, auto rolagem, tocar em botão pelo nome ou item por número, digitar no campo focado) agem no aplicativo aberto; ler a tela em voz alta só acontece quando você pede “lê a tela”, e nada do conteúdo é guardado.</string>
-          </resources>
-          EOF
-
-          # Configuração do serviço de acessibilidade: filtrar teclas de
-          # volume, ações globais e ler os rótulos dos botões da tela
-          # atual SOMENTE quando um comando do YouTube pede um botão
-          # (canRetrieveWindowContent=true; nada é gravado).
-          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityEventTypes="typeWindowStateChanged|typeViewClicked"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagRequestFilterKeyEvents|flagRequestAccessibilityButton|flagReportViewIds|flagRetrieveInteractiveWindows"
-              android:canRetrieveWindowContent="true"
-              android:canPerformGestures="true"
-              android:description="@string/nexa_accessibility_description"
-              android:notificationTimeout="100" />
-          EOF
-
-          # Assistente padrão do Android: declaração do serviço de
-          # interação de voz. recognitionService é obrigatório para
-          # ser assistente; o Nexa delega ao reconhecedor do sistema
-          # (não tem ASR próprio). supportsAssist + lançamento pela
-          # tela bloqueada fazem o gesto/botão do sistema abrir a
-          # faixa já ouvindo. Quem escolhe o padrão é o Fernando na
-          # tela do sistema; sem root nenhum app se impõe.
-          cat << 'EOF' > app/src/main/res/xml/voice_interaction_service.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:recognitionService="com.nexus.nexa/.NexaRecognitionService"
-              android:sessionService="com.nexus.nexa/.NexaVoiceInteractionSessionService"
-              android:supportsAssist="true"
-              android:supportsLaunchVoiceAssistFromKeyguard="true" />
-          EOF
-
-          # Metadados do serviço de reconhecimento (delegação ao
-          # reconhecedor do sistema; configurações abrem o Nexa).
-          cat << 'EOF' > app/src/main/res/xml/recognition_service.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <recognition-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:settingsActivity="com.nexus.nexa.MainActivity" />
-          EOF
-
-          cat << 'EOF' > app/src/main/res/xml/widget_nexa_info.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:minWidth="180dp"
-              android:minHeight="56dp"
-              android:targetCellWidth="3"
-              android:targetCellHeight="1"
-              android:updatePeriodMillis="0"
-              android:initialLayout="@layout/widget_nexa"
-              android:resizeMode="horizontal"
-              android:widgetCategory="home_screen" />
-          EOF
-
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <!-- TV na rede local (pareamento/controle/descoberta NSD) -->
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-              <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-              <!-- Ouvir comandos de voz -->
-              <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <!-- Achar o número ao "ligar para <nome>" (discador, sem ligar sozinho) -->
-              <uses-permission android:name="android.permission.READ_CONTACTS" />
-              <!-- Criar alarme/timer no relógio (faltava na v1: alarme recusado) -->
-              <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-              <!-- Brilho: permissão especial, concedida na tela do sistema -->
-              <uses-permission android:name="android.permission.WRITE_SETTINGS" />
-              <!-- "Onde estou" (pedida só nesse comando) -->
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-              <!-- Vibrar rapidinho ao acordar segurando o volume -->
-              <uses-permission android:name="android.permission.VIBRATE" />
-              <!-- Notificação reserva do segurar-volume, se o aparelho barrar
-                   a abertura direta em segundo plano -->
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-              <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-              <!-- Rotinas agendadas: alarme exato (concedido na tela do
-                   sistema no Android 12+) e reagendar ao reiniciar -->
-              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-              <!-- Músicas dos arquivos do aparelho (pedida só ao tocar) -->
-              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-              <!-- Nome do dispositivo Bluetooth no gatilho de automação -->
-              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-              <!-- Palavra de ativação "Nexa" (detector local sherpa-onnx):
-                   serviço em primeiro plano com microfone (desligado por
-                   padrão, interruptor na aba Acessibilidade).
-                   FOREGROUND_SERVICE_MICROPHONE é exigido no Android 14+
-                   para esse tipo de serviço. -->
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-              <!-- Abrir a faixa já ouvindo ao ouvir "Nexa", sem tocar em
-                   notificação: sobreposição concedida e bateria sem
-                   restrição são concessões de uma vez nas telas do
-                   sistema (lista na aba Acessibilidade). -->
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-
-              <!-- Visibilidade de pacotes (Android 11+): apps lançáveis para
-                   "abre o <app>", serviço de reconhecimento de voz e os
-                   intents de relógio/busca/câmera que o Nexa resolve. -->
-              <queries>
-                  <!-- Apps mapeados da autonomia (Agenda/Relógio/Keep/YouTube) -->
-                  <package android:name="com.google.android.calendar" />
-                  <package android:name="com.google.android.deskclock" />
-                  <package android:name="com.google.android.keep" />
-                  <package android:name="com.google.android.youtube" />
-                  <intent>
-                      <action android:name="android.intent.action.MAIN" />
-                      <category android:name="android.intent.category.LAUNCHER" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.speech.RecognitionService" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.WEB_SEARCH" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.SET_ALARM" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.SET_TIMER" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.SHOW_ALARMS" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.media.action.IMAGE_CAPTURE" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.DIAL" />
-                      <data android:scheme="tel" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.SENDTO" />
-                      <data android:scheme="smsto" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.VIEW" />
-                      <data android:scheme="geo" />
-                  </intent>
-                  <intent>
-                      <action android:name="android.intent.action.DELETE" />
-                      <data android:scheme="package" />
-                  </intent>
-              </queries>
-
-              <!-- usesCleartextTraffic: aparelhos de casa inteligente na
-                   rede local costumam falar HTTP puro (192.168.x.x); sem
-                   isto o Android 9+ barra os blocos "chamar endereço"
-                   para eles. Endereços da internet continuam HTTPS. -->
-              <application
-                  android:allowBackup="true"
-                  android:icon="@mipmap/ic_launcher"
-                  android:roundIcon="@mipmap/ic_launcher_round"
-                  android:label="Nexa"
-                  android:usesCleartextTraffic="true"
-                  android:theme="@style/Theme.AppCompat.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:launchMode="singleTop"
-                      android:windowSoftInputMode="adjustResize">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-                  <!-- Trampolim transparente do segurar-volume: abre a
-                       faixa inferior já ouvindo e se fecha na hora -->
-                  <activity
-                      android:name=".NexaWakeActivity"
-                      android:exported="false"
-                      android:excludeFromRecents="true"
-                      android:noHistory="true"
-                      android:launchMode="singleInstance"
-                      android:taskAffinity="com.nexus.nexa.faixa"
-                      android:showWhenLocked="true"
-                      android:turnScreenOn="true"
-                      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-                  <!-- Faixa inferior: acordar externo (botão flutuante,
-                       segurar volume, widget, tile) abre só esta faixa
-                       fina sobre o aplicativo atual, nunca o app inteiro -->
-                  <!-- singleInstance + taskAffinity própria: a faixa vive
-                       numa tarefa separada da tela principal; abrir não
-                       traz o app inteiro para a frente e fechar volta
-                       ao aplicativo anterior, não ao Nexa. -->
-                  <!-- exported=true + ACTION_ASSIST: o gesto/botão de
-                       assistente do sistema (e outros apps pedindo
-                       assistência) abrem a mesma faixa já ouvindo.
-                       Os caminhos internos (bolinha, palavra-chave,
-                       segurar volume, widget, tile) não mudam. -->
-                  <activity
-                      android:name=".NexaStripActivity"
-                      android:exported="true"
-                      android:excludeFromRecents="true"
-                      android:noHistory="true"
-                      android:launchMode="singleInstance"
-                      android:taskAffinity="com.nexus.nexa.faixa"
-                      android:showWhenLocked="true"
-                      android:turnScreenOn="true"
-                      android:theme="@style/Theme.Nexa.Strip">
-                      <intent-filter>
-                          <action android:name="android.intent.action.ASSIST" />
-                          <category android:name="android.intent.category.DEFAULT" />
-                      </intent-filter>
-                  </activity>
-                  <receiver
-                      android:name=".NexaWidget"
-                      android:exported="true"
-                      android:label="Nexa">
-                      <intent-filter>
-                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.appwidget.provider"
-                          android:resource="@xml/widget_nexa_info" />
-                  </receiver>
-                  <service
-                      android:name=".NexaTileService"
-                      android:exported="true"
-                      android:label="Nexa"
-                      android:icon="@drawable/ic_nexa"
-                      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-                      <intent-filter>
-                          <action android:name="android.service.quicksettings.action.QS_TILE" />
-                      </intent-filter>
-                  </service>
-                  <!-- Acessibilidade opcional: segurar volume acorda o Nexa e
-                       ações globais por voz. Ligado pelo Fernando na tela do
-                       sistema; o Nexa não lê o conteúdo da tela. -->
-                  <service
-                      android:name=".NexaAccessibilityService"
-                      android:exported="true"
-                      android:label="Nexa"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.accessibilityservice"
-                          android:resource="@xml/accessibility_service_config" />
-                  </service>
-                  <!-- Ouvinte de notificações opcional: ler/limpar/abrir
-                       notificações por voz. Nada é gravado em disco. -->
-                  <service
-                      android:name=".NexaNotificationService"
-                      android:exported="true"
-                      android:label="Nexa"
-                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.service.notification.NotificationListenerService" />
-                      </intent-filter>
-                  </service>
-                  <!-- Rotinas agendadas: disparo do AlarmManager e boot
-                       (reagenda tudo ao reiniciar/atualizar o app) -->
-                  <receiver
-                      android:name=".NexaRoutineBootReceiver"
-                      android:exported="true"
-                      android:label="Rotinas do Nexa">
-                      <intent-filter>
-                          <action android:name="android.intent.action.BOOT_COMPLETED" />
-                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                      </intent-filter>
-                  </receiver>
-                  <receiver
-                      android:name=".NexaRoutineReceiver"
-                      android:exported="false" />
-                  <!-- Botões Cancelar/Parar gravação da notificação de automação -->
-                  <receiver
-                      android:name=".NexaAutomationCancelReceiver"
-                      android:exported="false" />
-                  <!-- Palavra de ativação: escuta contínua opcional em
-                       primeiro plano (notificação discreta, desligada por
-                       padrão). Tipo microphone exigido no Android 14+. -->
-                  <service
-                      android:name=".NexaWakeWordService"
-                      android:exported="false"
-                      android:foregroundServiceType="microphone" />
-                  <!-- Assistente padrão do Android (opcional, escolhido
-                       pelo Fernando em Apps padrão → App de assistência
-                       digital): o gesto/botão do sistema abre a faixa
-                       já ouvindo. BIND_VOICE_INTERACTION/BIND_SPEECH_
-                       RECOGNITION_SERVICE são permissões de proteção
-                       dos serviços (só o sistema liga neles), não
-                       permissões novas pedidas ao usuário. -->
-                  <service
-                      android:name=".NexaVoiceInteractionService"
-                      android:exported="true"
-                      android:label="Nexa"
-                      android:icon="@drawable/ic_nexa"
-                      android:permission="android.permission.BIND_VOICE_INTERACTION">
-                      <intent-filter>
-                          <action android:name="android.service.voice.VoiceInteractionService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.voice_interaction"
-                          android:resource="@xml/voice_interaction_service" />
-                  </service>
-                  <service
-                      android:name=".NexaVoiceInteractionSessionService"
-                      android:exported="true"
-                      android:label="Nexa"
-                      android:permission="android.permission.BIND_VOICE_INTERACTION" />
-                  <!-- Reconhecimento exigido para ser assistente: delega
-                       ao reconhecedor do sistema (sem ASR próprio e sem
-                       chamar a si mesmo). -->
-                  <service
-                      android:name=".NexaRecognitionService"
-                      android:exported="true"
-                      android:label="Nexa"
-                      android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.speech.RecognitionService" />
-                          <category android:name="android.intent.category.DEFAULT" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.speech.recognition_service"
-                          android:resource="@xml/recognition_service" />
-                  </service>
-              </application>
-          </manifest>
-          EOF
 
       - name: Baixar sherpa-onnx e modelo KWS (só se não veio do cache)
         run: |
@@ -652,7 +69,6 @@ jobs:
           mkdir -p .cache-sherpa app/libs app/src/main/assets/kws
           AAR=.cache-sherpa/sherpa-onnx-2.0.4.aar
           MODELO=.cache-sherpa/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
-          # Tamanhos esperados (bytes, com folga): AAR ~56 MB, modelo ~17 MB.
           tamanho_ok() {
             local arquivo="$1" minimo="$2" maximo="$3"
             [ -f "$arquivo" ] || return 1
@@ -678,13 +94,7 @@ jobs:
             tamanho_ok "$MODELO" 14000000 22000000 || {
               echo "ERRO: modelo com tamanho inesperado: $(stat -c%s "$MODELO") bytes"; exit 1; }
           fi
-          # Extrai do AAR só o que o APK usa, sem depender do AAR
-          # como dependência local (isso quebrou os testes no CI,
-          # run #27): classes.jar vira dependência jar pura em
-          # app/libs/ e os .so das arquiteturas ARM vão para
-          # jniLibs/ (x86/x86_64 ficam fora, como nos abiFilters).
-          # O manifesto/recursos do AAR não têm nada que o Nexa
-          # precise (sem componentes nem recursos próprios).
+          # Extrai classes.jar + .so ARM do AAR; injeta no app/.
           rm -rf .cache-sherpa/aar-extraido app/src/main/jniLibs
           mkdir -p .cache-sherpa/aar-extraido app/src/main/jniLibs
           unzip -q -o "$AAR" classes.jar \
@@ -692,8 +102,7 @@ jobs:
             -d .cache-sherpa/aar-extraido
           [ -s .cache-sherpa/aar-extraido/classes.jar ] || {
             echo "ERRO: classes.jar não encontrado no AAR do sherpa-onnx"; exit 1; }
-          cp .cache-sherpa/aar-extraido/classes.jar \
-             app/libs/sherpa-onnx-classes.jar
+          cp .cache-sherpa/aar-extraido/classes.jar app/libs/sherpa-onnx-classes.jar
           cp -r .cache-sherpa/aar-extraido/jni/. app/src/main/jniLibs/
           rm -rf .cache-sherpa/aar-extraido
           for abi in arm64-v8a armeabi-v7a; do
@@ -703,8 +112,7 @@ jobs:
             done
           done
           echo "sherpa-onnx extraído: classes.jar + .so ARM em jniLibs."
-          # Extrai só os 3 .int8.onnx + tokens.txt para assets/kws/
-          # (o resto do pacote — fp32, exemplos — fica fora do APK).
+          # Extrai só os 3 .int8.onnx + tokens.txt para assets/kws/.
           rm -rf .cache-sherpa/modelo-extraido
           mkdir -p .cache-sherpa/modelo-extraido
           tar -xjf "$MODELO" -C .cache-sherpa/modelo-extraido
@@ -719,12 +127,7 @@ jobs:
             cp "$origem" "app/src/main/assets/kws/$arquivo"
           done
           rm -rf .cache-sherpa/modelo-extraido
-          # Palavras-chave: tokens BPE do modelo + @rótulo (mesmas
-          # linhas de NexaWakeWordConfig.KEYWORD_LINES; "ei Nexa" em
-          # português soa parecido com "hey Nexa").
-          # Variantes fonéticas pt-BR: só entram linhas cujos tokens
-          # existem no tokens.txt do modelo (token inventado derruba
-          # o detector inteiro). Mesmas linhas de KEYWORD_LINES.
+          # Palavras-chave: valida contra tokens.txt e grava keywords.txt.
           python3 << 'PYEOF'
           tokens = set()
           for line in open("app/src/main/assets/kws/tokens.txt", encoding="utf-8"):
@@ -763,19 +166,15 @@ jobs:
 
       - name: Gerar ícones PNG do launcher (fallback pré-Android 8)
         run: |
-          set -euo pipefail
           python3 << 'PYEOF'
           import math, os, struct, zlib
 
-          # Mesmo desenho do vetor ic_nexa.xml, rasterizado em Python puro
-          # (sem binários no repositório). Coordenadas num espaço 108x108.
           BG = (11, 18, 32, 255)
           ACCENT = (45, 212, 191, 255)
           WHITE = (255, 255, 255, 255)
           TRANSPARENT = (0, 0, 0, 0)
 
           def pixel(x, y):
-              # Quadrado arredondado de fundo.
               cx = min(max(x, 24.0), 84.0)
               cy = min(max(y, 24.0), 84.0)
               if math.hypot(x - cx, y - cy) > 24.0:
@@ -783,12 +182,10 @@ jobs:
               color = BG
               if math.hypot(x - 54.0, y - 54.0) <= 32.0:
                   color = ACCENT
-              # Cápsula do microfone.
               if (47.0 <= x <= 61.0 and 39.0 <= y <= 51.0) or \
                  math.hypot(x - 54.0, y - 39.0) <= 7.0 or \
                  math.hypot(x - 54.0, y - 51.0) <= 7.0:
                   color = WHITE
-              # Arco de suporte, haste e base.
               if y >= 52.0 and abs(math.hypot(x - 54.0, y - 52.0) - 14.0) <= 2.0:
                   color = WHITE
               if abs(x - 54.0) <= 2.0 and 66.0 <= y <= 74.0:
@@ -802,7 +199,6 @@ jobs:
               for j in range(size):
                   row = bytearray()
                   for i in range(size):
-                      # Supersampling 2x2 para bordas suaves.
                       acc = [0, 0, 0, 0]
                       for dy in (0.25, 0.75):
                           for dx in (0.25, 0.75):
@@ -835,7 +231,7 @@ jobs:
           PYEOF
 
       - name: Executar testes unitários
-        run: ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon -q --console=plain --stacktrace
+        run: ./gradle-8.9/bin/gradle testDebugUnitTest --no-daemon --console=plain --stacktrace
 
       - name: Compilar APK Release (com novas tentativas para falhas temporárias do Maven)
         shell: bash
@@ -843,19 +239,19 @@ jobs:
           set -o pipefail
           for attempt in 1 2 3; do
             echo "Tentativa ${attempt}/3 de compilação"
-            if ./gradle-8.9/bin/gradle assembleRelease --no-daemon -q --console=plain --stacktrace; then
+            if ./gradle-8.9/bin/gradle assembleRelease --no-daemon --console=plain --stacktrace; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
               wait_seconds=$((attempt * 30))
-              echo "Compilação falhou. Aguardando ${wait_seconds}s antes de tentar novamente (ex.: limite HTTP 429 do Maven Central)."
+              echo "Compilação falhou. Aguardando ${wait_seconds}s antes de tentar novamente."
               sleep "$wait_seconds"
             fi
           done
           echo "Falha após 3 tentativas de compilação."
           exit 1
 
-      - name: Disponibilizar APK Release para Download
+      - name: Disponibilizar APK Release para download
         uses: actions/upload-artifact@v4
         with:
           name: nexa-release
