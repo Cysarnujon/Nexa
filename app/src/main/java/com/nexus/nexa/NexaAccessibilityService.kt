@@ -1632,8 +1632,8 @@ class NexaAccessibilityService : AccessibilityService() {
                 }
                 if (autoScrollUnchanged >= 2) {
                     stopAutoScroll()
-                    NexaSpeechOutput.init(this)
-                    NexaSpeechOutput.speak(
+                    NexaTtsManager.init(this)
+                    NexaTtsManager.speak(
                         "Cheguei ao fim da tela e parei a auto rolagem."
                     )
                 } else {
@@ -2537,8 +2537,8 @@ class NexaAutomationCancelReceiver : BroadcastReceiver() {
             ACTION_CANCEL -> {
                 val stoppedScroll = service.stopAutoScroll()
                 if (service.cancelAutomation() || stoppedScroll) {
-                    NexaSpeechOutput.init(context)
-                    NexaSpeechOutput.speak(
+                    NexaTtsManager.init(context)
+                    NexaTtsManager.speak(
                         if (stoppedScroll) "Auto rolagem parada."
                         else "Automação cancelada."
                     )
@@ -2546,9 +2546,9 @@ class NexaAutomationCancelReceiver : BroadcastReceiver() {
             }
             ACTION_STOP_RECORDING -> {
                 val path = service.stopRecordingPath() ?: return
-                NexaSpeechOutput.init(context)
+                NexaTtsManager.init(context)
                 if (path.steps.isEmpty() || path.packageName.isBlank()) {
-                    NexaSpeechOutput.speak(
+                    NexaTtsManager.speak(
                         "Gravação encerrada sem nenhum toque válido; " +
                             "não guardei o caminho “${path.name}”."
                     )
@@ -2559,7 +2559,7 @@ class NexaAutomationCancelReceiver : BroadcastReceiver() {
                                 CommandParser.normalize(path.name)
                         } + path
                     NexaRecordedPathStore.save(context, paths)
-                    NexaSpeechOutput.speak(
+                    NexaTtsManager.speak(
                         "Caminho “${path.name}” guardado com " +
                             "${path.steps.size} toques. Diga “executa o " +
                             "caminho ${path.name}” quando quiser."
