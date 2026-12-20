@@ -1,6 +1,7 @@
 package com.nexus.nexa
 
 import android.content.Context
+import com.nexus.nexa.NexaAppAutomation.NexaAppTask
 
 /**
  * Callbacks que o [NexaCommandExecutor] precisa para executar comandos

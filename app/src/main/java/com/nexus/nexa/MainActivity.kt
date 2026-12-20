@@ -138,8 +138,9 @@ open class MainActivity : AppCompatActivity(),
         internal val COLOR_LISTENING = Color.parseColor("#F59E0B")
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private lateinit var prefs: SharedPreferences
+    override val context: Context = this
+    override val mainHandler = Handler(Looper.getMainLooper())
+    override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
     private val commandExecutor = NexaCommandExecutor(this)
 
     // ---- views -------------------------------------------------------------
@@ -241,7 +242,7 @@ open class MainActivity : AppCompatActivity(),
     private var pendingTvToken = 0
 
     // ---- rotinas / automação ----------------------------------------------
-    private var routines = mutableListOf<NexaRoutine>()
+    override var routines = mutableListOf<NexaRoutine>()
     private var schedules = mutableListOf<NexaSchedule>()
     private var editingRoutineId: String? = null
     private var routineNameInput: EditText? = null
@@ -2025,7 +2026,7 @@ open class MainActivity : AppCompatActivity(),
         return ScrollView(this).apply { addView(root) }
     }
 
-    private fun renderMemory() {
+    override fun renderMemory() {
         val container = memoryContainer ?: return
         container.removeAllViews()
 
@@ -2460,7 +2461,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- perguntas gerais (fontes gratuitas sem chave) -----------------------
 
-    private fun answerGeneralQuestion(command: NexaCommand.GeneralQuestion) {
+    override fun answerGeneralQuestion(command: NexaCommand.GeneralQuestion) {
         when (command.kind) {
             NexaQuestions.KIND_WEATHER -> answerWeather(command.query)
             NexaQuestions.KIND_CURRENCY -> answerCurrency(command.query)
@@ -2973,7 +2974,7 @@ open class MainActivity : AppCompatActivity(),
         )
     }
 
-    private fun scheduleRoutineByVoice(command: NexaCommand.ScheduleRoutine) {
+    override fun scheduleRoutineByVoice(command: NexaCommand.ScheduleRoutine) {
         val routine = NexaRoutineStore.findBySpokenName(routines, command.routineName)
         if (routine == null) {
             respond(
@@ -5257,7 +5258,7 @@ open class MainActivity : AppCompatActivity(),
         )
     }
 
-    protected open fun showHeardText(text: String) {
+    override fun showHeardText(text: String) {
         if (::heardView.isInitialized) heardView.text = text
     }
 
@@ -5660,7 +5661,7 @@ open class MainActivity : AppCompatActivity(),
         }.start()
     }
 
-    private fun registerUnknown(phrase: String) {
+    override fun registerUnknown(phrase: String) {
         val clean = phrase.trim()
         if (clean.isEmpty()) return
         unknownPhrases.remove(clean)
@@ -5718,7 +5719,7 @@ open class MainActivity : AppCompatActivity(),
         }.start()
     }
 
-    private fun listMusic() {
+    override fun listMusic() {
         if (!NexaMusicPlayer.hasPermission(this)) {
             pendingMusicList = true
             respond(
@@ -5748,7 +5749,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- memória contextual / aprendizado -----------------------------------
 
-    private fun remember(command: NexaCommand.Remember) {
+    override fun remember(command: NexaCommand.Remember) {
         if (!NexaMemoryStore.isEnabled(this)) {
             respond(
                 "A memória está desligada, então não guardei. Diga “liga a " +
@@ -5796,7 +5797,7 @@ open class MainActivity : AppCompatActivity(),
         renderMemory()
     }
 
-    private fun continueLast() {
+    override fun continueLast() {
         val task = NexaMemoryStore.lastTask(this)
         val last = history.firstOrNull()
         when {
@@ -5812,7 +5813,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun learnCommand(phrase: String, actionPhrase: String) {
+    override fun learnCommand(phrase: String, actionPhrase: String) {
         NexaMemoryStore.saveLearned(this, phrase, actionPhrase)
         unknownPhrases.removeAll {
             CommandParser.normalize(it) == CommandParser.normalize(phrase)
@@ -5950,7 +5951,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun contextRef(action: String) {
+    override fun contextRef(action: String) {
         val subject = NexaMemoryStore.contextValue(this, "ultimo_assunto")
         val adjustment = NexaMemoryStore.contextValue(this, "ultimo_ajuste")
         when (action) {
@@ -5995,7 +5996,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- controle da voz -----------------------------------------------------
 
-    private fun voiceControl(action: String) {
+    override fun voiceControl(action: String) {
         when (action) {
             "slower" -> respond(NexaTtsManager.adjustRate(this, -0.15f))
             "faster" -> respond(NexaTtsManager.adjustRate(this, 0.15f))
@@ -6025,7 +6026,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- aplicativos: site, WhatsApp, fechar --------------------------------
 
-    private fun openSite(address: String) {
+    override fun openSite(address: String) {
         var url = address.trim()
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             url = "https://$url"
@@ -6057,7 +6058,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun confirmPending(confirmed: Boolean) {
+    override fun confirmPending(confirmed: Boolean) {
         // Desligar/reiniciar confirmado: abre o menu de energia (app
         // comum não desliga direto; o toque final é do Fernando).
         pendingPowerAction?.let { powerAction ->
@@ -6106,7 +6107,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun closeApp() {
+    override fun closeApp() {
         // Android não deixa fechar outro app de verdade; o viável e honesto
         // é sair dele (home) via acessibilidade.
         if (NexaAccessibilityService.isEnabled(this)) {
@@ -6127,7 +6128,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- hora / data / dia --------------------------------------------------
 
-    private fun whatTimeText(): String {
+    override fun whatTimeText(): String {
         val now = Calendar.getInstance()
         val hour = now.get(Calendar.HOUR_OF_DAY)
         val minute = now.get(Calendar.MINUTE)
@@ -6146,7 +6147,7 @@ open class MainActivity : AppCompatActivity(),
         return "Agora $verb $hourPart$minutePart."
     }
 
-    private fun whatDateText(): String {
+    override fun whatDateText(): String {
         val now = Calendar.getInstance()
         val months = arrayOf(
             "janeiro", "fevereiro", "março", "abril", "maio", "junho",
@@ -6156,7 +6157,7 @@ open class MainActivity : AppCompatActivity(),
             "${months[now.get(Calendar.MONTH)]} de ${now.get(Calendar.YEAR)}."
     }
 
-    private fun whatDayText(): String {
+    override fun whatDayText(): String {
         val days = arrayOf(
             "domingo", "segunda-feira", "terça-feira", "quarta-feira",
             "quinta-feira", "sexta-feira", "sábado"
@@ -6165,7 +6166,7 @@ open class MainActivity : AppCompatActivity(),
         return "Hoje é $day."
     }
 
-    private fun helpText(): String = """
+    override fun helpText(): String = """
         O que eu sei fazer:
         • TV: “liga/desliga a TV”, “aumenta/diminui o volume”, “volume 20”, “silencia a TV”, “canal para cima/baixo”, “abre a Netflix/YouTube/Prime na TV”, “tela inicial da TV”, “volta na TV”, “pausa/continua na TV”.
         • Celular: “abre o WhatsApp”, “liga para Maria”, “manda sms pra Maria dizendo chego já”, “pesquisa contato Maria”, “quais aplicativos instalados”, “desinstala o aplicativo X”.
@@ -6182,7 +6183,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- abrir app pelo nome ------------------------------------------------
 
-    private fun openAppByName(name: String) {
+    override fun openAppByName(name: String) {
         val wanted = CommandParser.normalize(name)
         if (wanted.isBlank()) {
             respond("Qual aplicativo você quer abrir?")
@@ -6268,7 +6269,7 @@ open class MainActivity : AppCompatActivity(),
 
     private fun requestCallContact(name: String) = requestContact(name, "call", null)
 
-    private fun requestContact(name: String, action: String, smsMessage: String?) {
+    override fun requestContact(name: String, action: String, smsMessage: String?) {
         if (name.isBlank()) {
             respond("Para quem?")
             return
@@ -6365,7 +6366,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun callContact(name: String) {
+    override fun callContact(name: String) {
         val wanted = CommandParser.normalize(name)
         Thread {
             var exactName: String? = null
@@ -6431,7 +6432,7 @@ open class MainActivity : AppCompatActivity(),
 
     // ---- alarme / timer -------------------------------------------------------
 
-    private fun setAlarm(hour: Int, minute: Int, label: String?) {
+    override fun setAlarm(hour: Int, minute: Int, label: String?) {
         // ACTION_SET_ALARM exige com.android.alarm.permission.SET_ALARM no
         // manifest (faltava na v1: o relógio recusava com SecurityException
         // e nada acontecia). Com a permissão, EXTRA_SKIP_UI cria direto;
@@ -6463,7 +6464,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun setTimer(seconds: Int, label: String?) {
+    override fun setTimer(seconds: Int, label: String?) {
         val description = describeDuration(seconds)
         fun buildIntent(skipUi: Boolean) = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, seconds)
@@ -6506,7 +6507,7 @@ open class MainActivity : AppCompatActivity(),
     private fun audioManager(): AudioManager =
         getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    private fun phoneVolume(command: NexaCommand.PhoneVolume) {
+    override fun phoneVolume(command: NexaCommand.PhoneVolume) {
         val audio = audioManager()
         val stream = if (command.stream == "ring") AudioManager.STREAM_RING else AudioManager.STREAM_MUSIC
         val label = if (command.stream == "ring") "toque" else "mídia"
@@ -6528,7 +6529,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun phoneMute() {
+    override fun phoneMute() {
         try {
             val audio = audioManager()
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
@@ -6538,7 +6539,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun setFlashlight(turnOn: Boolean?) {
+    override fun setFlashlight(turnOn: Boolean) {
         try {
             val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val cameraId = manager.cameraIdList.firstOrNull { id ->
@@ -6559,7 +6560,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun setBrightness(command: NexaCommand.Brightness) {
+    override fun setBrightness(command: NexaCommand.Brightness) {
         if (!Settings.System.canWrite(this)) {
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
@@ -6588,7 +6589,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun batteryText(): String {
+    override fun batteryText(): String {
         val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             ?: return "Não consegui ler a bateria agora."
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -6605,7 +6606,7 @@ open class MainActivity : AppCompatActivity(),
         } else "Não consegui ler o nível da bateria."
     }
 
-    private fun openSettingsScreen(screen: String) {
+    override fun openSettingsScreen(screen: String?) {
         // Assistente padrão tem rota própria (pedido de papel/apps
         // padrão/entrada de voz, conforme o Android do aparelho).
         if (screen == "assistant") {
@@ -6651,7 +6652,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun setRingerMode(mode: String) {
+    override fun setRingerMode(mode: String?) {
         val audio = audioManager()
         val notifications = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         try {
@@ -6702,7 +6703,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun listApps() {
+    override fun listApps() {
         Thread {
             val apps = launcherApps()
             runOnUiThread {
@@ -6720,7 +6721,7 @@ open class MainActivity : AppCompatActivity(),
         }.start()
     }
 
-    private fun uninstallApp(name: String) {
+    override fun uninstallApp(name: String) {
         val wanted = CommandParser.normalize(name)
         Thread {
             val apps = launcherApps()
@@ -6742,7 +6743,7 @@ open class MainActivity : AppCompatActivity(),
         }.start()
     }
 
-    private fun mediaControl(action: String) {
+    override fun mediaControl(action: String) {
         // Player interno primeiro: "pausa a música"/"próxima" controlam
         // os arquivos do aparelho que o próprio Nexa está tocando.
         if (action != "pause") NexaTtsManager.stop()
@@ -6966,7 +6967,7 @@ open class MainActivity : AppCompatActivity(),
      * tela certa para ligar. Painel de notificações/configurações rápidas
      * ainda tenta a API interna antes, como nas versões anteriores.
      */
-    private fun globalAction(action: String) {
+    override fun globalAction(action: String) {
         val spoken = when (action) {
             "back" -> "Voltando."
             "home" -> "Indo para a tela inicial."
@@ -7195,7 +7196,7 @@ open class MainActivity : AppCompatActivity(),
             false
         }
 
-    private fun readNotifications() {
+    override fun readNotifications() {
         val service = NexaNotificationService.instance()
         if (service == null) {
             respond(
@@ -7235,7 +7236,7 @@ open class MainActivity : AppCompatActivity(),
         )
     }
 
-    private fun clearNotifications() {
+    override fun clearNotifications() {
         val service = NexaNotificationService.instance()
         if (service == null) {
             respond(
@@ -7259,7 +7260,7 @@ open class MainActivity : AppCompatActivity(),
         )
     }
 
-    private fun openLatestNotification() {
+    override fun openLatestNotification() {
         val service = NexaNotificationService.instance()
         if (service == null) {
             respond(
@@ -7282,7 +7283,7 @@ open class MainActivity : AppCompatActivity(),
         )
     }
 
-    private fun darkMode(enabled: Boolean?) {
+    override fun darkMode(enabled: Boolean) {
         // Tema do sistema não é alternável por app comum nas versões novas.
         openSettingsScreen("display")
         respond("Abri as configurações de tela para o modo " +
@@ -7290,7 +7291,7 @@ open class MainActivity : AppCompatActivity(),
             ". O Android não deixa aplicativo comum trocar o tema do sistema direto.")
     }
 
-    private fun openFiles() {
+    override fun openFiles() {
         val candidates = listOf(
             Intent(Intent.ACTION_VIEW).setDataAndType(
                 Uri.parse("content://com.android.externalstorage.documents/root/primary"),
@@ -7309,7 +7310,7 @@ open class MainActivity : AppCompatActivity(),
         respond("Não achei um gerenciador de arquivos neste aparelho.")
     }
 
-    private fun storageText(): String {
+    override fun storageText(): String {
         return try {
             val stat = StatFs(Environment.getDataDirectory().path)
             val freeGb = stat.availableBytes / 1_000_000_000.0
@@ -7320,7 +7321,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun openMaps(query: String?) {
+    override fun openMaps(query: String?) {
         val uri = if (query.isNullOrBlank()) "geo:0,0" else "geo:0,0?q=" + Uri.encode(query)
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
@@ -7330,7 +7331,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun routeTo(destination: String) {
+    override fun routeTo(destination: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW,
                 Uri.parse("google.navigation:q=" + Uri.encode(destination))))
@@ -7340,7 +7341,7 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun requestCurrentLocation() {
+    override fun requestCurrentLocation() {
         val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) {
@@ -7401,13 +7402,13 @@ open class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun deviceInfoText(): String {
+    override fun deviceInfoText(): String {
         val android = Build.VERSION.RELEASE ?: "?"
         return "Este é um ${Build.MANUFACTURER} ${Build.MODEL}, Android $android. " +
             batteryText() + " " + storageText()
     }
 
-    private fun sensorsText(): String {
+    override fun sensorsText(): String {
         return try {
             val manager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
             val names = manager.getSensorList(Sensor.TYPE_ALL)
