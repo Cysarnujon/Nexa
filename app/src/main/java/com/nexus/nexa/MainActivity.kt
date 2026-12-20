@@ -8142,5 +8142,6 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     }
 
     private fun performTvCommand(command: NexaCommand): String = tvController.performTvCommand(command)
+}
 
 
