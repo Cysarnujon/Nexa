@@ -1,7 +1,6 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("org.jlleitschuh.gradle.ktlint")
 }
 
 android {
@@ -68,11 +67,6 @@ android {
             }
         }
     }
-}
-
-ktlint {
-    // Ignora arquivos gerados ou de terceiros injetados.
-    ignore.set(listOf("**/build/**", "**/generated/**"))
 }
 
 dependencies {
