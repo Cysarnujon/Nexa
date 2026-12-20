@@ -7,6 +7,28 @@ import android.util.Base64
 import android.view.View
 import java.util.Locale
 
+private const val KEY_CERT = "tv_cert_b64"
+private const val KEY_PRIVATE = "tv_key_b64"
+private const val KEY_TV_HOST = "tv_host"
+private const val KEY_TV_NAME = "tv_name"
+private const val KEY_TV_PAIRED = "tv_paired"
+
+private const val TV_COMMAND_TIMEOUT_MS = 15_000L
+private const val TV_CONNECT_WATCHDOG_MS = 10_000L
+private const val KEY_REPEAT_INTERVAL_MS = 140L
+private const val MAX_VOLUME_STEPS = 40
+
+private const val KEY_POWER = 26
+private const val KEY_VOLUME_UP = 24
+private const val KEY_VOLUME_DOWN = 25
+private const val KEY_CHANNEL_UP = 166
+private const val KEY_CHANNEL_DOWN = 167
+private const val KEY_HOME = 3
+private const val KEY_BACK = 4
+private const val KEY_PAUSE = 127
+private const val KEY_PLAY = 126
+private const val KEY_MUTE = 164
+
 /**
  * Callbacks que o [NexaTvController] precisa da Activity para operações de UI,
  * prefs e rede.
@@ -71,32 +93,6 @@ class NexaTvController(
     private val callbacks: TvControllerCallbacks,
     private val packageName: String
 ) {
-
-    // ========================================================================
-    // Constantes
-    // ========================================================================
-
-    private const val KEY_CERT = "tv_cert_b64"
-    private const val KEY_PRIVATE = "tv_key_b64"
-    private const val KEY_TV_HOST = "tv_host"
-    private const val KEY_TV_NAME = "tv_name"
-    private const val KEY_TV_PAIRED = "tv_paired"
-
-    private const val TV_COMMAND_TIMEOUT_MS = 15_000L
-    private const val TV_CONNECT_WATCHDOG_MS = 10_000L
-    private const val KEY_REPEAT_INTERVAL_MS = 140L
-    private const val MAX_VOLUME_STEPS = 40
-
-    private const val KEY_POWER = 26
-    private const val KEY_VOLUME_UP = 24
-    private const val KEY_VOLUME_DOWN = 25
-    private const val KEY_CHANNEL_UP = 166
-    private const val KEY_CHANNEL_DOWN = 167
-    private const val KEY_HOME = 3
-    private const val KEY_BACK = 4
-    private const val KEY_PAUSE = 127
-    private const val KEY_PLAY = 126
-    private const val KEY_MUTE = 164
 
     // ========================================================================
     // Estado
