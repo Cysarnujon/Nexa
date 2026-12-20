@@ -225,7 +225,9 @@ class NexaTvController(
         ) {
             callbacks.respond(
                 "Já estou pareando. Digite o código que a TV está mostrando.",
-                record = false
+                record = false,
+                speakText = null,
+                heard = null
             )
             return
         }
@@ -268,7 +270,9 @@ class NexaTvController(
                         )
                         callbacks.respond(
                             "TV pareada com sucesso! Conectando…",
-                            record = false
+                            record = false,
+                            speakText = null,
+                            heard = null
                         )
                         connectTv()
                     }
@@ -280,7 +284,9 @@ class NexaTvController(
                         callbacks.respond(
                             "Não consegui parear com a TV: $message. " +
                                 "Confira se ela está ligada e na mesma rede Wi-Fi e tente de novo.",
-                            record = false
+                            record = false,
+                            speakText = null,
+                            heard = null
                         )
                     }
                 }
@@ -294,7 +300,9 @@ class NexaTvController(
         if (trimmed.length != 6) {
             callbacks.respond(
                 "O código da TV tem 6 caracteres. Tente de novo.",
-                record = false
+                record = false,
+                speakText = null,
+                heard = null
             )
             return
         }
@@ -325,7 +333,9 @@ class NexaTvController(
         if (trimmed.length != 6) {
             callbacks.respond(
                 "O código da TV tem 6 caracteres. Tente de novo.",
-                record = false
+                record = false,
+                speakText = null,
+                heard = null
             )
             return
         }
@@ -409,7 +419,9 @@ class NexaTvController(
         callbacks.renderTvStatus()
         callbacks.respond(
             "TV esquecida. Para controlar de novo, busque e pareie outra vez.",
-            record = false
+            record = false,
+            speakText = null,
+            heard = null
         )
     }
 
@@ -446,7 +458,7 @@ class NexaTvController(
         pendingTvCommands.addLast(command)
         pendingTvHeard = ""
         val token = ++pendingTvToken
-        callbacks.respond("Conectando na TV…", record = false)
+        callbacks.respond("Conectando na TV…", record = false, speakText = null, heard = null)
         connectTv()
         callbacks.mainHandler.postDelayed({
             if (token == pendingTvToken && pendingTvCommands.isNotEmpty()) {
