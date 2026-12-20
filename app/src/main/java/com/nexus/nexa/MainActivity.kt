@@ -137,6 +137,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     override val mainHandler = Handler(Looper.getMainLooper())
     override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
+    override val context: Context = this
+    override val packageName: String = packageName
 
     // ---- views -------------------------------------------------------------
     protected lateinit var micButton: Button
