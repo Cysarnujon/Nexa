@@ -278,16 +278,22 @@ nada de código arbitrário/shell, e esquemas como `file:`, `intent:` e
 | Tela cheia, legendas, curtir/descurtir, inscrever-se, favoritos, compartilhar, descrição | 🔐 | Acessibilidade toca no botão visível; se não estiver na tela, avisa |
 | Velocidade, repetir/aleatório, modo ambiente, primeiro resultado | 🔐 | Depende da tela/menu atual do YouTube |
 
-## 18. IA como reserva (Gemini, chave do Fernando)
+## 18. IA como reserva (Gemini ou NVIDIA, chave do Fernando)
+
+Uma IA por vez: ele escolhe a ativa no seletor da seção IA e só ela
+responde — sem ordem automática e sem a outra entrar se a ativa
+falhar.
 
 | Comando | Estado | Observação |
 | --- | --- | --- |
-| Frase que as regras não entendem | 🔐 | Vai pra IA só com chave colada e interruptor ligado; comando sugerido executa pelo caminho normal |
-| “Pergunta pra IA …” | 🔐 | Força a IA mesmo se a frase parecesse comando conhecido |
-| “Nexa, pensa …” | 🔐 | Mesmo efeito de forçar a IA |
-| Criar a chave | — | aistudio.google.com/apikey → Create API key → colar na aba Acessibilidade, seção IA → Salvar → Testar |
-| Privacidade | — | Chave só no aparelho, criptografada e mascarada; contexto mínimo; segredo (senha/token/cartão/CPF) não é enviado; plano gratuito pode ser usado pelo Google para melhorar produtos |
-| Limite | — | Contador de chamadas do dia na tela; erro 429 é avisado e as regras locais continuam |
+| Frase que as regras não entendem | 🔐 | Vai pra IA ativa só com a chave dela colada e interruptor ligado; comando sugerido executa pelo caminho normal |
+| “Pergunta pra IA …” | 🔐 | Força a IA ativa mesmo se a frase parecesse comando conhecido |
+| “Nexa, pensa …” | 🔐 | Mesmo efeito de forçar a IA ativa |
+| Criar a chave Gemini | — | aistudio.google.com/apikey → Create API key → aba Acessibilidade, seção IA → Gemini → colar → Salvar → Testar |
+| Criar a chave NVIDIA | — | build.nvidia.com → conta gratuita → modelo com endpoint gratuito → Generate API Key → seção IA → NVIDIA → colar → Salvar → Testar |
+| Trocar a IA ativa | — | Seletor Gemini/NVIDIA na seção IA; salvar a chave de um provedor já deixa ele ativo |
+| Privacidade | — | Chaves só no aparelho, criptografadas e mascaradas; contexto mínimo; segredo (senha/token/cartão/CPF) não é enviado; planos gratuitos podem ser usados por Google/NVIDIA para melhorar produtos |
+| Limite | — | Contador de chamadas do dia da ativa na tela; erro 429 é avisado e as regras locais continuam |
 
 ## 19. Autonomia por mapeamento de apps (sem IA)
 
@@ -297,8 +303,8 @@ digitar, rolar até achar e voltar — cada passo com timeout e
 verificação. Se não achar, para e fala o que faltou. Progresso na
 tela e notificação com botão Cancelar; por voz, "cancela a
 automação". Onde há caminho oficial (intent), ele abre já preenchido
-e a acessibilidade só confirma/salva. Gemini não participa; só é
-chamado uma vez se o caminho falhar E a chave estiver ligada.
+e a acessibilidade só confirma/salva. A IA não participa; só é
+chamada uma vez se o caminho falhar E a chave da ativa estiver ligada.
 
 | App | Tarefa | Exemplo | Como faz |
 | --- | --- | --- | --- |

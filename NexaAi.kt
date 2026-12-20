@@ -18,24 +18,27 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Reserva de IA (Gemini) com a chave do próprio Fernando.
+ * Reserva de IA (Gemini OU NVIDIA) com a chave do próprio Fernando.
  *
  * Desenho combinado desde o início do Nexa: a base é regra local,
  * rápida e offline; a IA só entra quando o parser NÃO entende a frase
- * (ou quando ele pede explicitamente "pergunta pra IA ..."). A chave é
- * dele, criada no Google AI Studio, colada uma vez na aba
- * Acessibilidade e guardada só neste aparelho, criptografada com uma
- * chave do AndroidKeyStore (sem dependência nova). Nada é embutido no
- * APK: chave dentro de APK qualquer um extrai desmontando o app.
+ * (ou quando ele pede explicitamente "pergunta pra IA ..."). Uma IA
+ * funciona por vez: ele escolhe a ativa na aba Acessibilidade e só
+ * ela responde — sem ordem automática e sem reserva cruzada. As
+ * chaves são dele (Google AI Studio / build.nvidia.com), coladas uma
+ * vez e guardadas só neste aparelho, criptografadas com uma chave do
+ * AndroidKeyStore (sem dependência nova). Nada é embutido no APK:
+ * chave dentro de APK qualquer um extrai desmontando o app.
  *
- * Modelo/endpoint conferidos na documentação pública em 2026-12-19:
- * POST https://generativelanguage.googleapis.com/v1beta/models/
- * gemini-3.5-flash-lite:generateContent com header x-goog-api-key.
- * Flash-Lite é o modelo do plano gratuito com limite mais folgado.
- * Aviso de privacidade (também na tela): no plano gratuito o Google
- * pode usar o conteúdo enviado para melhorar os produtos dele; por
- * isso só a frase não entendida (ou a pergunta explícita) sai do
- * aparelho, com contexto mínimo, e frase com cara de segredo
+ * Modelos/endpoints conferidos na documentação pública em
+ * 2026-12-19: Gemini gemini-3.5-flash-lite (generateContent, header
+ * x-goog-api-key) e NVIDIA, endpoint gratuito OpenAI-compatível
+ * POST integrate.api.nvidia.com/v1/chat/completions (Bearer),
+ * modelo padrão nvidia/nemotron-3.5-lightning-30b-a3b.
+ * Aviso de privacidade (também na tela): nos planos gratuitos Google
+ * e NVIDIA podem usar o conteúdo enviado para melhorar os produtos
+ * deles; por isso só a frase não entendida (ou a pergunta explícita)
+ * sai do aparelho, com contexto mínimo, e frase com cara de segredo
  * (senha/token/cartão/CPF) nem é enviada.
  */
 
@@ -51,11 +54,58 @@ sealed class NexaAiResult {
     object Invalid : NexaAiResult()
 }
 
+enum class NexaAiProvider(val id: String, val label: String) {
+    GEMINI("gemini", "Gemini"),
+    NVIDIA("nvidia", "NVIDIA");
+
+    companion object {
+        fun fromId(id: String?): NexaAiProvider? =
+            values().firstOrNull { it.id == id }
+    }
+}
+
 object NexaAiLogic {
 
     const val MODEL = "gemini-3.5-flash-lite"
     const val ENDPOINT =
         "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
+    const val NVIDIA_ENDPOINT =
+        "https://integrate.api.nvidia.com/v1/chat/completions"
+    const val DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+
+    fun jsonEscape(s: String): String = buildString {
+        for (ch in s) {
+            when (ch) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code))
+                else append(ch)
+            }
+        }
+    }
+
+    /** Corpo OpenAI-compatível da NVIDIA: system + user, JSON estrito. */
+    fun buildNvidiaRequestBody(
+        systemPrompt: String,
+        phrase: String
+    ): String =
+        "{\"model\":\"${jsonEscape(DEFAULT_NVIDIA_MODEL)}\"," +
+            "\"messages\":[" +
+            "{\"role\":\"system\",\"content\":\"${jsonEscape(systemPrompt)}\"}," +
+            "{\"role\":\"user\",\"content\":\"${jsonEscape(phrase)}\"}]," +
+            "\"temperature\":0.2,\"max_tokens\":600,\"stream\":false," +
+            "\"chat_template_kwargs\":{\"enable_thinking\":false}}"
+
+    /** choices[0].message.content da resposta OpenAI-compatível. */
+    fun extractOpenAiModelText(responseJson: String): String? {
+        val messageAt = responseJson.indexOf("\"message\"")
+        val from = if (messageAt >= 0) responseJson.substring(messageAt)
+        else responseJson
+        return jsonString(from, "content")
+    }
 
     /**
      * A IA só é chamada se estiver ligada, com chave, e a frase tiver
@@ -232,14 +282,36 @@ object NexaAiStore {
     private const val KEY_DAY = "contador_dia"
     private const val KEY_COUNT = "contador_chamadas"
     private const val KEY_ALIAS = "nexa_ia_chave"
+    private const val KEY_ACTIVE_PROVIDER = "provedor_ativo"
     private val lock = Any()
+
+    // Gemini mantém as chaves antigas (quem já colou não perde nada);
+    // NVIDIA ganha o mesmo desenho com prefixo próprio. O interruptor
+    // é um só, e o provedor ativo também: uma IA por vez.
+    private fun keyName(base: String, provider: NexaAiProvider): String =
+        if (provider == NexaAiProvider.GEMINI) base else "nvidia_$base"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** IA ativa escolhida por ele; padrão Gemini (o que já funcionava). */
+    fun activeProvider(context: Context): NexaAiProvider = synchronized(lock) {
+        NexaAiProvider.fromId(
+            prefs(context).getString(KEY_ACTIVE_PROVIDER, null)
+        ) ?: NexaAiProvider.GEMINI
+    }
+
+    fun setActiveProvider(context: Context, provider: NexaAiProvider) {
+        synchronized(lock) {
+            prefs(context).edit()
+                .putString(KEY_ACTIVE_PROVIDER, provider.id).apply()
+        }
+    }
+
     fun isEnabled(context: Context): Boolean = synchronized(lock) {
-        // Desligada até colar a chave: sem chave, nunca chama.
-        prefs(context).getBoolean(KEY_ENABLED, false) && hasKey(context)
+        // Desligada até colar a chave da ativa: sem chave, nunca chama.
+        prefs(context).getBoolean(KEY_ENABLED, false) &&
+            hasKey(context, activeProvider(context))
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
@@ -248,12 +320,19 @@ object NexaAiStore {
         }
     }
 
-    fun hasKey(context: Context): Boolean = synchronized(lock) {
-        prefs(context).contains(KEY_CIPHER)
+    fun hasKey(
+        context: Context,
+        provider: NexaAiProvider = NexaAiProvider.GEMINI
+    ): Boolean = synchronized(lock) {
+        prefs(context).contains(keyName(KEY_CIPHER, provider))
     }
 
     /** Guarda a chave criptografada. Retorna false se o KeyStore falhar. */
-    fun saveKey(context: Context, key: String): Boolean = synchronized(lock) {
+    fun saveKey(
+        context: Context,
+        key: String,
+        provider: NexaAiProvider = NexaAiProvider.GEMINI
+    ): Boolean = synchronized(lock) {
         val clean = key.trim()
         if (clean.isEmpty()) return false
         try {
@@ -261,9 +340,17 @@ object NexaAiStore {
             cipher.init(Cipher.ENCRYPT_MODE, secretKey())
             val encrypted = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
             prefs(context).edit()
-                .putString(KEY_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .putString(KEY_CIPHER, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-                // Colar a chave liga a reserva (ele pode desligar depois).
+                .putString(
+                    keyName(KEY_IV, provider),
+                    Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+                )
+                .putString(
+                    keyName(KEY_CIPHER, provider),
+                    Base64.encodeToString(encrypted, Base64.NO_WRAP)
+                )
+                // Colar a chave torna esse provedor o ativo e liga a
+                // IA (ele pode trocar/desligar depois na tela).
+                .putString(KEY_ACTIVE_PROVIDER, provider.id)
                 .putBoolean(KEY_ENABLED, true)
                 .apply()
             true
@@ -272,10 +359,14 @@ object NexaAiStore {
         }
     }
 
-    fun readKey(context: Context): String? = synchronized(lock) {
+    fun readKey(
+        context: Context,
+        provider: NexaAiProvider = NexaAiProvider.GEMINI
+    ): String? = synchronized(lock) {
         val p = prefs(context)
-        val iv = p.getString(KEY_IV, null) ?: return null
-        val cipherText = p.getString(KEY_CIPHER, null) ?: return null
+        val iv = p.getString(keyName(KEY_IV, provider), null) ?: return null
+        val cipherText = p.getString(keyName(KEY_CIPHER, provider), null)
+            ?: return null
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(
@@ -291,15 +382,25 @@ object NexaAiStore {
         }
     }
 
-    fun maskedKey(context: Context): String? =
-        readKey(context)?.let { NexaAiLogic.maskKey(it) }
+    fun maskedKey(
+        context: Context,
+        provider: NexaAiProvider = NexaAiProvider.GEMINI
+    ): String? = readKey(context, provider)?.let { NexaAiLogic.maskKey(it) }
 
-    fun clearKey(context: Context) {
+    fun clearKey(
+        context: Context,
+        provider: NexaAiProvider = NexaAiProvider.GEMINI
+    ) {
         synchronized(lock) {
-            prefs(context).edit()
-                .remove(KEY_IV).remove(KEY_CIPHER)
-                .putBoolean(KEY_ENABLED, false)
-                .apply()
+            val editor = prefs(context).edit()
+                .remove(keyName(KEY_IV, provider))
+                .remove(keyName(KEY_CIPHER, provider))
+            // Apagar a chave da ativa desliga a IA; a outra chave, se
+            // existir, NÃO entra sozinha — ele troca no seletor.
+            if (provider == activeProvider(context)) {
+                editor.putBoolean(KEY_ENABLED, false)
+            }
+            editor.apply()
         }
     }
 
@@ -307,22 +408,30 @@ object NexaAiStore {
         SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
     /** Chamadas feitas hoje (zera sozinho ao virar o dia). */
-    fun callsToday(context: Context): Int = synchronized(lock) {
+    fun callsToday(
+        context: Context,
+        provider: NexaAiProvider = NexaAiProvider.GEMINI
+    ): Int = synchronized(lock) {
         val p = prefs(context)
-        if (p.getString(KEY_DAY, null) != today()) 0
-        else p.getInt(KEY_COUNT, 0)
+        if (p.getString(keyName(KEY_DAY, provider), null) != today()) 0
+        else p.getInt(keyName(KEY_COUNT, provider), 0)
     }
 
-    fun registerCall(context: Context) {
+    fun registerCall(
+        context: Context,
+        provider: NexaAiProvider = NexaAiProvider.GEMINI
+    ) {
         synchronized(lock) {
             val p = prefs(context)
-            val count = if (p.getString(KEY_DAY, null) == today()) {
-                p.getInt(KEY_COUNT, 0)
+            val dayKey = keyName(KEY_DAY, provider)
+            val countKey = keyName(KEY_COUNT, provider)
+            val count = if (p.getString(dayKey, null) == today()) {
+                p.getInt(countKey, 0)
             } else {
                 0
             }
-            p.edit().putString(KEY_DAY, today())
-                .putInt(KEY_COUNT, count + 1).apply()
+            p.edit().putString(dayKey, today())
+                .putInt(countKey, count + 1).apply()
         }
     }
 
@@ -476,4 +585,126 @@ object NexaGeminiClient {
         val from = if (partsAt >= 0) responseJson.substring(partsAt) else responseJson
         return NexaAiLogic.jsonString(from, "text")
     }
+}
+
+// ---------------------------------------------------------------- cliente NVIDIA
+
+object NexaNvidiaClient {
+
+    private const val TIMEOUT_MS = 30_000
+
+    /** Mesmo contrato do Gemini; só muda endpoint, chave e modelo. */
+    fun ask(
+        context: Context,
+        phrase: String,
+        commandPhrases: List<String>,
+        memorySummary: String?,
+        recentHistory: List<Pair<String, String>>
+    ): NexaAiCall {
+        val key = NexaAiStore.readKey(context, NexaAiProvider.NVIDIA)
+            ?: return NexaAiCall.Failed(
+                "A chave da NVIDIA não está guardada. Cole a chave de " +
+                    "build.nvidia.com na aba Acessibilidade, seção IA."
+            )
+        NexaAiStore.registerCall(context, NexaAiProvider.NVIDIA)
+        val body = NexaAiLogic.buildNvidiaRequestBody(
+            NexaAiLogic.buildSystemPrompt(commandPhrases, memorySummary, recentHistory),
+            phrase
+        )
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(NexaAiLogic.NVIDIA_ENDPOINT)
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Authorization", "Bearer $key")
+            }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream
+            else connection.errorStream
+            val text = stream?.let {
+                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText()
+            }.orEmpty()
+            when {
+                status in 200..299 -> {
+                    val result = NexaAiLogic.parseModelJson(
+                        NexaAiLogic.extractOpenAiModelText(text)
+                    )
+                    if (result is NexaAiResult.Invalid) {
+                        NexaAiCall.Failed(
+                            "A NVIDIA respondeu, mas não de um jeito que " +
+                                "eu consiga usar. Guardei a frase nas não " +
+                                "entendidas para você ensinar."
+                        )
+                    } else {
+                        NexaAiCall.Ok(result)
+                    }
+                }
+                status == 429 -> NexaAiCall.Failed(
+                    "A NVIDIA bateu no limite gratuito por agora " +
+                        "(erro 429). As regras locais continuam " +
+                        "funcionando; tente de novo mais tarde."
+                )
+                status == 401 || status == 403 -> NexaAiCall.Failed(
+                    "A NVIDIA recusou a chave (erro $status). Confira " +
+                        "se copiou a chave inteira de build.nvidia.com " +
+                        "e cole de novo na aba Acessibilidade, seção IA."
+                )
+                status == 404 -> NexaAiCall.Failed(
+                    "A NVIDIA não achou o modelo gratuito padrão " +
+                        "(erro 404) — o catálogo dela muda. As regras " +
+                        "locais continuam; me avise para atualizar o modelo."
+                )
+                else -> NexaAiCall.Failed(
+                    "A NVIDIA falhou agora (erro $status). Guardei a " +
+                        "frase nas não entendidas para você ensinar."
+                )
+            }
+        } catch (_: Exception) {
+            NexaAiCall.Failed(
+                "Não consegui falar com a NVIDIA — sem internet ou " +
+                    "demorou demais. Guardei a frase nas não entendidas."
+            )
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    fun testKey(context: Context): NexaAiCall =
+        ask(
+            context,
+            "Responda só confirmando que está funcionando.",
+            emptyList(), null, emptyList()
+        )
+}
+
+/** Só a IA ativa responde. Sem ordem automática, sem reserva cruzada. */
+object NexaAiClient {
+
+    fun ask(
+        context: Context,
+        provider: NexaAiProvider,
+        phrase: String,
+        commandPhrases: List<String>,
+        memorySummary: String?,
+        recentHistory: List<Pair<String, String>>
+    ): NexaAiCall = when (provider) {
+        NexaAiProvider.GEMINI -> NexaGeminiClient.ask(
+            context, phrase, commandPhrases, memorySummary, recentHistory
+        )
+        NexaAiProvider.NVIDIA -> NexaNvidiaClient.ask(
+            context, phrase, commandPhrases, memorySummary, recentHistory
+        )
+    }
+
+    fun testKey(context: Context, provider: NexaAiProvider): NexaAiCall =
+        when (provider) {
+            NexaAiProvider.GEMINI -> NexaGeminiClient.testKey(context)
+            NexaAiProvider.NVIDIA -> NexaNvidiaClient.testKey(context)
+        }
 }

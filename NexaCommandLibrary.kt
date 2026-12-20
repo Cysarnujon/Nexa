@@ -493,15 +493,16 @@ object NexaCommandLibrary {
             )
         ),
         NexaLibraryCategory(
-            "IA (Gemini)", "🤖",
+            "IA (Gemini ou NVIDIA)", "🤖",
             listOf(
                 NexaLibrarySubcategory(
                     "Reserva quando não entender",
                     listOf(
                         model(
                             "Perguntar pra IA", "pergunta pra ia ",
-                            "Força a IA; precisa da sua chave do AI Studio " +
-                                "na aba Acessibilidade, seção IA"
+                            "Força a IA ativa; precisa da sua chave " +
+                                "(Gemini ou NVIDIA) na aba Acessibilidade, " +
+                                "seção IA"
                         ),
                         model(
                             "Nexa, pensa", "pensa ",
@@ -509,8 +510,10 @@ object NexaCommandLibrary {
                         ),
                         lock(
                             "Frase não entendida vai pra IA", "pergunta pra ia o que voce sabe fazer",
-                            "Automático, só com chave colada e interruptor " +
-                                "ligado; sem chave, tudo segue pelas regras locais"
+                            "Automático, só com a chave da IA ativa colada " +
+                                "e interruptor ligado; uma IA por vez, sem " +
+                                "a outra entrar sozinha. Sem chave, tudo " +
+                                "segue pelas regras locais"
                         )
                     )
                 )

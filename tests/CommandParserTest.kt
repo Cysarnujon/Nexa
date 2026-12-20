@@ -1131,7 +1131,7 @@ class CommandParserTest {
         assertTrue(parse("próxima música") is NexaCommand.MediaControl)
     }
 
-    // ------------------------------------------------- reserva de IA (Gemini)
+    // -------------------------------------- reserva de IA (Gemini ou NVIDIA)
 
     @Test
     fun iaExplicitaForcaMesmoComandoConhecido() {
@@ -1191,6 +1191,33 @@ class CommandParserTest {
         assertEquals(NexaAiResult.Invalid, NexaAiLogic.parseModelJson("não sei"))
         assertEquals(NexaAiResult.Invalid, NexaAiLogic.parseModelJson(null))
         assertEquals("AIza…wxyz", NexaAiLogic.maskKey("AIza1234567890wxyz"))
+    }
+
+    @Test
+    fun nvidiaMesmoContratoDaIaAtiva() {
+        // Seletor de uma IA por vez: id guardado volta ao provedor certo.
+        assertEquals(NexaAiProvider.GEMINI, NexaAiProvider.fromId("gemini"))
+        assertEquals(NexaAiProvider.NVIDIA, NexaAiProvider.fromId("nvidia"))
+        assertEquals(null, NexaAiProvider.fromId("outra"))
+        // Corpo OpenAI-compatível: modelo padrão gratuito, system+user,
+        // frase escapada, sem streaming.
+        val body = NexaAiLogic.buildNvidiaRequestBody(
+            "responda JSON", "pergunta \"oi\"\nlinha"
+        )
+        assertTrue(body.contains("\"model\":\"nvidia/nemotron-3.5-lightning-30b-a3b\""))
+        assertTrue(body.contains("\"role\":\"system\""))
+        assertTrue(body.contains("pergunta \\\"oi\\\"\\nlinha"))
+        assertTrue(body.contains("\"stream\":false"))
+        // Resposta choices[0].message.content cai no mesmo parser JSON.
+        val inner = "{\"tipo\":\"comando\",\"comando\":\"liga a lanterna\"}"
+        val response = "{\"choices\":[{\"message\":{\"content\":\"" +
+            inner.replace("\"", "\\\"") + "\"}}]}"
+        assertEquals(
+            NexaAiResult.Command("liga a lanterna"),
+            NexaAiLogic.parseModelJson(
+                NexaAiLogic.extractOpenAiModelText(response)
+            )
+        )
     }
 
     // --------------------------------- autonomia por mapeamento de apps

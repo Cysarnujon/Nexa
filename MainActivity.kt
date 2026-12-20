@@ -25,6 +25,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -44,6 +45,7 @@ import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.app.AlertDialog
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -122,15 +124,15 @@ open class MainActivity : AppCompatActivity() {
         private const val KEY_REPEAT_INTERVAL_MS = 140L
 
         // Identidade visual Nexa.
-        internal val COLOR_BG = NexaUi.COLOR_BG
-        internal val COLOR_SURFACE = NexaUi.COLOR_SURFACE
-        internal val COLOR_SURFACE_ALT = NexaUi.COLOR_SURFACE_ALT
-        internal val COLOR_ACCENT = NexaUi.COLOR_ACCENT
-        internal val COLOR_ACCENT_DARK = NexaUi.COLOR_ACCENT_DARK
-        internal val COLOR_TEXT = NexaUi.COLOR_TEXT
-        internal val COLOR_MUTED = NexaUi.COLOR_MUTED
-        internal val COLOR_DANGER = NexaUi.COLOR_DANGER
-        internal val COLOR_LISTENING = NexaUi.COLOR_LISTENING
+        internal val COLOR_BG = Color.parseColor("#0B1220")
+        internal val COLOR_SURFACE = Color.parseColor("#16233C")
+        internal val COLOR_SURFACE_ALT = Color.parseColor("#1E3050")
+        internal val COLOR_ACCENT = Color.parseColor("#2DD4BF")
+        internal val COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
+        internal val COLOR_TEXT = Color.parseColor("#E8EEF7")
+        internal val COLOR_MUTED = Color.parseColor("#9AA8BE")
+        internal val COLOR_DANGER = Color.parseColor("#F87171")
+        internal val COLOR_LISTENING = Color.parseColor("#F59E0B")
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -174,6 +176,8 @@ open class MainActivity : AppCompatActivity() {
     private var aiStatusView: TextView? = null
     private var aiKeyInput: EditText? = null
     private var aiSwitch: Switch? = null
+    private var aiGeminiButton: Button? = null
+    private var aiNvidiaButton: Button? = null
     // Estados ✅/⚪ das concessões para abrir a faixa sem toque.
     private val wakeGrantStateViews = mutableMapOf<String, TextView>()
     private var schedulesContainer: LinearLayout? = null
@@ -433,20 +437,48 @@ open class MainActivity : AppCompatActivity() {
     // UI programática
     // ========================================================================
 
-    protected fun dp(value: Int): Int = NexaUi.dp(this, value)
+    protected fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     protected fun roundedBg(color: Int, radiusDp: Int): GradientDrawable =
-        NexaUi.roundedBg(this, color, radiusDp)
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(color)
+        }
 
     protected fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
-        NexaUi.label(this, text, sizeSp, color, bold)
+        TextView(this).apply {
+            this.text = text
+            textSize = sizeSp
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
 
-    private fun sectionTitle(text: String): TextView = NexaUi.sectionTitle(this, text)
+    private fun sectionTitle(text: String): TextView =
+        label(text, 18f, COLOR_ACCENT, bold = true).apply {
+            setPadding(0, dp(22), 0, dp(8))
+        }
 
     protected fun actionButton(text: String, accent: Boolean = false): Button =
-        NexaUi.actionButton(this, text, accent)
+        Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(if (accent) Color.parseColor("#06251F") else COLOR_TEXT)
+            background = roundedBg(if (accent) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
 
-    private fun textField(hint: String): EditText = NexaUi.textField(this, hint)
+    private fun textField(hint: String): EditText =
+        EditText(this).apply {
+            this.hint = hint
+            setHintTextColor(COLOR_MUTED)
+            setTextColor(COLOR_TEXT)
+            textSize = 16f
+            background = roundedBg(COLOR_SURFACE, 12)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isSingleLine = true
+        }
 
     // ---- navegação (abas + menu lateral) -----------------------------------
     private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico, 4 rotinas, 5 memória
@@ -460,16 +492,48 @@ open class MainActivity : AppCompatActivity() {
     private val expandedCategories = mutableSetOf("Android")
     private var installedAppsCache: List<Pair<String, String>>? = null
 
-    private fun card(): LinearLayout = NexaUi.card(this)
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(20).toFloat()
+            setColor(COLOR_SURFACE)
+            setStroke(dp(1), COLOR_SURFACE_ALT)
+        }
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+    }
 
     private fun cardTitle(icon: String, text: String): TextView =
-        NexaUi.cardTitle(this, icon, text)
+        label("$icon  $text", 18f, COLOR_TEXT, bold = true).apply {
+            setPadding(0, 0, 0, dp(10))
+        }
 
     private fun iconButton(symbol: String, description: String, onClick: () -> Unit): TextView =
-        NexaUi.iconButton(this, symbol, description, onClick)
+        TextView(this).apply {
+            text = symbol
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_TEXT)
+            contentDescription = description
+            background = roundedBg(COLOR_SURFACE, 14)
+            setOnClickListener { onClick() }
+        }
 
     private fun chip(text: String, onClick: () -> Unit): TextView =
-        NexaUi.chip(this, text, onClick)
+        TextView(this).apply {
+            this.text = "“$text”"
+            textSize = 13f
+            setTextColor(COLOR_TEXT)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(18).toFloat()
+                setColor(COLOR_SURFACE)
+                setStroke(dp(1), COLOR_SURFACE_ALT)
+            }
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener { onClick() }
+        }
 
     /**
      * Tela completa reorganizada (mockups do Fernando): home limpa só com
@@ -487,16 +551,37 @@ open class MainActivity : AppCompatActivity() {
             setBackgroundColor(COLOR_BG)
         }
 
-        shell.addView(
-            NexaUi.topBar(
-                context = this,
-                title = "〰 Nexa",
-                subtitle = "Seu assistente pessoal — toque e fale",
-                onMenu = { openDrawer() },
-                onSettings = { selectTab(2) },
-                onNotifications = { executeCommand("lê as notificações") }
-            )
+        // ---- topo: menu lateral, título, engrenagem e sino ----------------
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(6))
+        }
+        topBar.addView(
+            iconButton("☰", "Abrir biblioteca de comandos") { openDrawer() },
+            LinearLayout.LayoutParams(dp(46), dp(46))
         )
+        val titleColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        titleColumn.addView(label("〰 Nexa", 30f, COLOR_ACCENT, bold = true))
+        titleColumn.addView(
+            label("Seu assistente pessoal — toque e fale", 13f, COLOR_MUTED)
+        )
+        topBar.addView(
+            titleColumn,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        topBar.addView(
+            iconButton("⚙", "Acessibilidade e notificações") { selectTab(2) },
+            LinearLayout.LayoutParams(dp(46), dp(46))
+        )
+        topBar.addView(
+            iconButton("🔔", "Ler notificações") { executeCommand("lê as notificações") },
+            LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(8) }
+        )
+        shell.addView(topBar)
 
         // ---- páginas das abas ----------------------------------------------
         val pages = android.widget.FrameLayout(this)
@@ -515,20 +600,36 @@ open class MainActivity : AppCompatActivity() {
             )
         )
 
-        val bottomBar = NexaUi.bottomNavigation(
-            context = this,
-            tabs = listOf(
-                "⌂" to "Início",
-                "📺" to "TV",
-                "♿" to "Acessibilidade",
-                "🕘" to "Histórico",
-                "🔁" to "Rotinas",
-                "🧠" to "Memória"
-            ),
-            onSelect = { selectTab(it) }
+        // ---- barra de navegação inferior ------------------------------------
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(COLOR_SURFACE)
+            setPadding(dp(8), dp(6), dp(8), dp(10))
+        }
+        val tabs = listOf(
+            "⌂" to "Início",
+            "📺" to "TV",
+            "♿" to "Acessibilidade",
+            "🕘" to "Histórico",
+            "🔁" to "Rotinas",
+            "🧠" to "Memória"
         )
-        tabButtons.addAll(bottomBar.buttons)
-        shell.addView(bottomBar.view)
+        tabs.forEachIndexed { index, (icon, name) ->
+            val button = TextView(this).apply {
+                text = "$icon\n$name"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                contentDescription = "Aba $name"
+                setPadding(0, dp(6), 0, dp(4))
+                setOnClickListener { selectTab(index) }
+            }
+            tabButtons.add(button)
+            bottomBar.addView(
+                button,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        shell.addView(bottomBar)
         selectTab(0)
 
         // ---- menu lateral (drawer feito à mão, sem dependência nova) -------
@@ -593,7 +694,16 @@ open class MainActivity : AppCompatActivity() {
             page.visibility = if (i == index) View.VISIBLE else View.GONE
         }
         tabButtons.forEachIndexed { i, button ->
-            NexaUi.styleTabButton(this, button, i == index)
+            button.setTextColor(if (i == index) COLOR_ACCENT else COLOR_MUTED)
+            button.background = if (i == index) {
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(14).toFloat()
+                    setColor(COLOR_SURFACE_ALT)
+                }
+            } else {
+                null
+            }
         }
         if (index == 2) {
             renderServiceStatus()
@@ -626,19 +736,154 @@ open class MainActivity : AppCompatActivity() {
     // ---- aba Início (home limpa) --------------------------------------------
 
     private fun buildHomePage(): View {
-        val views = NexaHomeUi.build(
-            context = this,
-            onMicClick = { if (listening) stopListening() else startListening() },
-            onSubmit = { submitTyped() },
-            onShortcut = { executeCommand(it) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(10), dp(20), dp(14))
+        }
+
+        // Botão grande circular com anel, como nos mockups.
+        val ring = android.widget.FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(2), COLOR_ACCENT_DARK)
+            }
+        }
+        micButton = Button(this).apply {
+            text = "🎤\nFALAR"
+            textSize = 24f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#06251F"))
+            setTypeface(typeface, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_ACCENT)
+            }
+            contentDescription = "Falar com o Nexa"
+            setOnClickListener {
+                if (listening) stopListening() else startListening()
+            }
+        }
+        ring.addView(
+            micButton,
+            android.widget.FrameLayout.LayoutParams(dp(176), dp(176), Gravity.CENTER)
         )
-        micButton = views.micButton
-        heardView = views.heardView
-        responseView = views.responseView
-        typedInput = views.typedInput
         homeCollapsible.clear()
-        homeCollapsible.addAll(views.collapsible)
-        return views.root
+        homeCollapsible.add(ring)
+        root.addView(
+            ring,
+            LinearLayout.LayoutParams(dp(204), dp(204)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(18)
+            }
+        )
+        val toqueLabel = label("Toque para falar", 16f, COLOR_MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
+        }
+        homeCollapsible.add(toqueLabel)
+        root.addView(toqueLabel)
+
+        // Resposta discreta acima da barra de digitar.
+        heardView = label("", 14f, COLOR_MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(16), dp(8), 0)
+        }
+        root.addView(heardView)
+        responseView = label("", 18f, COLOR_TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(4), dp(8), dp(10))
+        }
+        root.addView(responseView)
+
+        val spacer = View(this)
+        root.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
+
+        // Barra de digitar estilo chat: campo + microfone + enviar.
+        val typedRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(28).toFloat()
+                setColor(COLOR_SURFACE)
+                setStroke(dp(1), COLOR_SURFACE_ALT)
+            }
+            setPadding(dp(16), dp(4), dp(6), dp(4))
+        }
+        typedInput = EditText(this).apply {
+            hint = "Ou digite um comando…"
+            setHintTextColor(COLOR_MUTED)
+            setTextColor(COLOR_TEXT)
+            textSize = 16f
+            background = null
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    submitTyped()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        typedRow.addView(
+            typedInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        typedRow.addView(
+            iconButton("🎤", "Falar") {
+                if (listening) stopListening() else startListening()
+            }.apply { background = null },
+            LinearLayout.LayoutParams(dp(44), dp(44))
+        )
+        val sendButton = TextView(this).apply {
+            text = "➤"
+            textSize = 19f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#06251F"))
+            contentDescription = "Enviar comando"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(COLOR_ACCENT)
+            }
+            setOnClickListener { submitTyped() }
+        }
+        typedRow.addView(sendButton, LinearLayout.LayoutParams(dp(46), dp(46)))
+        root.addView(
+            typedRow,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        // Atalhos de comando abaixo da barra, acima da navegação inferior.
+        val shortcuts = listOf(
+            "liga a TV", "aumenta o volume", "abre a Netflix na TV",
+            "alarme para 7h", "liga a lanterna", "que horas são"
+        )
+        val chipScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, dp(12), 0, dp(2))
+        }
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        shortcuts.forEach { phrase ->
+            chipRow.addView(
+                chip(phrase) { executeCommand(phrase) },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(8) }
+            )
+        }
+        chipScroll.addView(chipRow)
+        root.addView(chipScroll)
+        return root
     }
 
     // ---- aba TV --------------------------------------------------------------
@@ -945,7 +1190,7 @@ open class MainActivity : AppCompatActivity() {
                     if (selected) COLOR_ACCENT else COLOR_SURFACE_ALT, 12
                 )
                 button.setTextColor(
-                    if (selected) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT
+                    if (selected) Color.parseColor("#06251F") else COLOR_TEXT
                 )
             }
         }
@@ -1050,31 +1295,60 @@ open class MainActivity : AppCompatActivity() {
         }
         accessCard.addView(wakeWordStatusView)
 
-        // Reserva de IA (Gemini) com a chave do próprio Fernando.
-        // A base continua regra local; a IA só entra quando o parser
-        // não entende, ou no pedido explícito "pergunta pra IA ...".
+        // Reserva de IA (Gemini OU NVIDIA) com a chave do próprio
+        // Fernando. Uma IA por vez: ele escolhe a ativa no seletor e
+        // só ela responde. A base continua regra local; a IA só entra
+        // quando o parser não entende, ou no "pergunta pra IA ...".
         accessCard.addView(label(
-            "🤖 IA (Gemini) — reserva quando eu não entender", 17f,
+            "🤖 IA — reserva quando eu não entender", 17f,
             COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(22), 0, dp(6)) })
         accessCard.addView(label(
-            "Opcional e desligada até você colar sua chave. Como criar " +
-                "de graça: abra aistudio.google.com/apikey no navegador, " +
+            "Uma IA funcionando por vez. Escolha qual fica ativa:",
+            13f, COLOR_MUTED
+        ))
+        val aiProviderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        aiGeminiButton = actionButton("Gemini").apply {
+            setOnClickListener { selectAiProvider(NexaAiProvider.GEMINI) }
+        }
+        aiNvidiaButton = actionButton("NVIDIA").apply {
+            setOnClickListener { selectAiProvider(NexaAiProvider.NVIDIA) }
+        }
+        aiProviderRow.addView(
+            aiGeminiButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        aiProviderRow.addView(
+            aiNvidiaButton,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { leftMargin = dp(10) }
+        )
+        accessCard.addView(aiProviderRow)
+        accessCard.addView(label(
+            "Opcional e desligada até você colar a chave da IA ativa.\n" +
+                "Gemini de graça: abra aistudio.google.com/apikey, " +
                 "entre com sua conta Google, toque em “Create API key” " +
-                "e copie a chave. Cole abaixo e toque em Salvar chave. " +
-                "Ela fica só neste aparelho, criptografada, e nunca " +
-                "entra no APK.\n" +
+                "e copie.\n" +
+                "NVIDIA de graça: abra build.nvidia.com, crie a conta " +
+                "gratuita, abra um modelo com endpoint gratuito e " +
+                "gere a API key (Generate API Key), depois copie.\n" +
+                "Cole a chave abaixo e toque em Salvar chave: ela fica " +
+                "só neste aparelho, criptografada, nunca entra no APK, " +
+                "e esse provedor vira o ativo.\n" +
                 "Quando é chamada: só na frase que as regras não " +
                 "entenderem, ou quando você disser “pergunta pra IA …” " +
                 "/ “Nexa, pensa …”. Aí a frase (com contexto mínimo: " +
                 "comandos que eu sei, memória se estiver ligada e a " +
-                "conversa recente) vai para o Google. Aviso honesto: " +
-                "no plano gratuito o Google pode usar esse conteúdo " +
-                "para melhorar os produtos dele. Frase com cara de " +
-                "senha/token/cartão eu nem envio.",
+                "conversa recente) vai para a IA ativa. Aviso honesto: " +
+                "nos planos gratuitos Google e NVIDIA podem usar esse " +
+                "conteúdo para melhorar os produtos deles. Frase com " +
+                "cara de senha/token/cartão eu nem envio.",
             13f, COLOR_MUTED
-        ))
-        aiKeyInput = textField("Cole aqui a chave do AI Studio").apply {
+        ).apply { setPadding(0, dp(10), 0, 0) })
+        aiKeyInput = textField("Cole aqui a chave da IA ativa").apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
@@ -1085,14 +1359,16 @@ open class MainActivity : AppCompatActivity() {
         }
         aiButtonsRow.addView(actionButton("Salvar chave", accent = true).apply {
             setOnClickListener {
+                val provider = NexaAiStore.activeProvider(this@MainActivity)
                 val typed = aiKeyInput?.text?.toString().orEmpty().trim()
                 if (typed.isEmpty()) {
                     respond("Cole a chave primeiro, depois toque em Salvar chave.", record = false)
-                } else if (NexaAiStore.saveKey(this@MainActivity, typed)) {
+                } else if (NexaAiStore.saveKey(this@MainActivity, typed, provider)) {
                     aiKeyInput?.text?.clear()
                     respond(
-                        "Chave guardada neste aparelho e IA ligada. " +
-                            "Toque em Testar chave para confirmar.",
+                        "Chave ${provider.label} guardada neste aparelho " +
+                            "e IA ativa ligada. Toque em Testar chave " +
+                            "para confirmar.",
                         record = false
                     )
                     renderAiStatus()
@@ -1123,11 +1399,12 @@ open class MainActivity : AppCompatActivity() {
         aiSwitch = Switch(this).apply {
             isChecked = NexaAiStore.isEnabled(this@MainActivity)
             setOnCheckedChangeListener { _, checked ->
-                if (checked && !NexaAiStore.hasKey(this@MainActivity)) {
+                val provider = NexaAiStore.activeProvider(this@MainActivity)
+                if (checked && !NexaAiStore.hasKey(this@MainActivity, provider)) {
                     isChecked = false
                     respond(
-                        "Cole e salve a chave primeiro; sem chave a IA " +
-                            "fica desligada.",
+                        "Cole e salve a chave ${provider.label} primeiro; " +
+                            "sem chave a IA fica desligada.",
                         record = false
                     )
                 } else {
@@ -1138,10 +1415,14 @@ open class MainActivity : AppCompatActivity() {
         }
         aiRow.addView(aiSwitch)
         accessCard.addView(aiRow)
-        accessCard.addView(actionButton("Apagar chave").apply {
+        accessCard.addView(actionButton("Apagar chave da IA ativa").apply {
             setOnClickListener {
-                NexaAiStore.clearKey(this@MainActivity)
-                respond("Chave apagada deste aparelho e IA desligada.", record = false)
+                val provider = NexaAiStore.activeProvider(this@MainActivity)
+                NexaAiStore.clearKey(this@MainActivity, provider)
+                respond(
+                    "Chave ${provider.label} apagada deste aparelho e IA desligada.",
+                    record = false
+                )
                 renderAiStatus()
             }
         }.apply { setPadding(0, dp(8), 0, 0) })
@@ -2428,7 +2709,7 @@ open class MainActivity : AppCompatActivity() {
     private fun renderScheduleDayChips() {
         for ((day, chipView) in scheduleDayChips) {
             val selected = day in scheduleSelectedDays
-            chipView.setTextColor(if (selected) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT)
+            chipView.setTextColor(if (selected) Color.parseColor("#06251F") else COLOR_TEXT)
             chipView.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(18).toFloat()
@@ -4504,11 +4785,11 @@ open class MainActivity : AppCompatActivity() {
         }
         drawerLibraryButton?.apply {
             background = roundedBg(if (pane == 1) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (pane == 1) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT)
+            setTextColor(if (pane == 1) Color.parseColor("#06251F") else COLOR_TEXT)
         }
         drawerActionsButton?.apply {
             background = roundedBg(if (pane == 2) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (pane == 2) NexaUi.COLOR_ON_ACCENT else COLOR_TEXT)
+            setTextColor(if (pane == 2) Color.parseColor("#06251F") else COLOR_TEXT)
         }
         if (pane == 2) renderCustomActions()
     }
@@ -4569,7 +4850,7 @@ open class MainActivity : AppCompatActivity() {
             Triple("📺", "Dispositivos / TV") { drawerGoTab(1) },
             Triple("⚡", "Ações") { showDrawerPane(pane = 2) },
             Triple("🧠", "Memória") { drawerGoTab(5) },
-            Triple("🤖", "IA (Gemini)") { drawerGoTab(2) },
+            Triple("🤖", "IA") { drawerGoTab(2) },
             Triple("🎙️", "Assistente padrão") { drawerGoTab(2) }
         )
         cards.chunked(2).forEach { rowCards ->
@@ -5342,7 +5623,7 @@ open class MainActivity : AppCompatActivity() {
                 // (rotina própria pelo nome já teve a chance acima).
                 if (NexaAiLogic.shouldCall(
                         enabled = NexaAiStore.isEnabled(this),
-                        hasKey = NexaAiStore.hasKey(this),
+                        hasKey = NexaAiStore.hasKey(this, NexaAiStore.activeProvider(this)),
                         parserUnderstood = false,
                         explicit = false
                     ) && !NexaAiLogic.looksSensitive(phrase)
@@ -5360,23 +5641,56 @@ open class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---- reserva de IA (Gemini, chave do Fernando) ---------------------------
+    // ---- reserva de IA (Gemini OU NVIDIA, chave do Fernando) ----------------
+
+    /** Troca a IA ativa. Só ela responde; a outra não entra sozinha. */
+    private fun selectAiProvider(provider: NexaAiProvider) {
+        NexaAiStore.setActiveProvider(this, provider)
+        aiKeyInput?.text?.clear()
+        aiKeyInput?.hint = "Cole aqui a chave ${provider.label}"
+        respond(
+            if (NexaAiStore.hasKey(this, provider)) {
+                "IA ativa: ${provider.label}. É só ela que responde."
+            } else {
+                "IA ativa: ${provider.label}. Cole e salve a chave " +
+                    "${provider.label} abaixo para ela responder."
+            },
+            record = false
+        )
+        renderAiStatus()
+    }
 
     private fun renderAiStatus() {
+        val provider = NexaAiStore.activeProvider(this)
+        aiGeminiButton?.apply {
+            val active = provider == NexaAiProvider.GEMINI
+            text = if (active) "● Gemini" else "Gemini"
+            background = roundedBg(if (active) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
+            setTextColor(if (active) Color.parseColor("#06251F") else COLOR_TEXT)
+        }
+        aiNvidiaButton?.apply {
+            val active = provider == NexaAiProvider.NVIDIA
+            text = if (active) "● NVIDIA" else "NVIDIA"
+            background = roundedBg(if (active) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
+            setTextColor(if (active) Color.parseColor("#06251F") else COLOR_TEXT)
+        }
+        aiKeyInput?.hint = "Cole aqui a chave ${provider.label}"
         val view = aiStatusView ?: return
-        val masked = NexaAiStore.maskedKey(this)
-        val calls = NexaAiStore.callsToday(this)
+        val masked = NexaAiStore.maskedKey(this, provider)
+        val calls = NexaAiStore.callsToday(this, provider)
         view.text = when {
             masked == null ->
-                "Sem chave guardada: a IA fica desligada e tudo " +
-                    "funciona pelas regras locais. Chamadas hoje: $calls."
+                "IA ativa: ${provider.label}, sem chave guardada: a IA " +
+                    "fica desligada e tudo funciona pelas regras locais. " +
+                    "Chamadas ${provider.label} hoje: $calls."
             NexaAiStore.isEnabled(this) ->
-                "Chave guardada ($masked), IA ligada. Chamadas hoje: " +
-                    "$calls. Se bater o limite gratuito, eu aviso e as " +
-                    "regras locais continuam."
+                "IA ativa: ${provider.label}, chave guardada ($masked), " +
+                    "ligada. Chamadas hoje: $calls. Se bater o limite " +
+                    "gratuito, eu aviso e as regras locais continuam — " +
+                    "a outra IA não entra sozinha."
             else ->
-                "Chave guardada ($masked), IA desligada no interruptor. " +
-                    "Chamadas hoje: $calls."
+                "IA ativa: ${provider.label}, chave guardada ($masked), " +
+                    "desligada no interruptor. Chamadas hoje: $calls."
         }
         aiSwitch?.let { switch ->
             val enabled = NexaAiStore.isEnabled(this)
@@ -5385,18 +5699,23 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun testAiKey() {
-        if (!NexaAiStore.hasKey(this)) {
-            respond("Cole e salve a chave primeiro, depois teste.", record = false)
+        val provider = NexaAiStore.activeProvider(this)
+        if (!NexaAiStore.hasKey(this, provider)) {
+            respond(
+                "Cole e salve a chave ${provider.label} primeiro, depois teste.",
+                record = false
+            )
             return
         }
-        respond("Testando a chave da IA…", record = false)
+        respond("Testando a chave ${provider.label}…", record = false)
         Thread {
-            val result = NexaGeminiClient.testKey(this)
+            val result = NexaAiClient.testKey(this, provider)
             runOnUiThread {
                 when (result) {
                     is NexaAiCall.Ok -> respond(
-                        "Chave funcionando: a IA respondeu. É só falar; " +
-                            "se eu não entender pelas regras, ela entra.",
+                        "Chave ${provider.label} funcionando: a IA " +
+                            "respondeu. É só falar; se eu não entender " +
+                            "pelas regras, ela entra.",
                         record = false
                     )
                     is NexaAiCall.Failed -> respond(result.message, record = false)
@@ -5407,17 +5726,19 @@ open class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Pergunta à IA fora da thread principal. Comando sugerido volta
-     * pelo executor normal (mesmas confirmações de sempre); resposta
-     * é falada; falha registra a frase nas não entendidas para ensinar.
+     * Pergunta à IA ativa fora da thread principal. Comando sugerido
+     * volta pelo executor normal (mesmas confirmações de sempre);
+     * resposta é falada; falha registra a frase nas não entendidas.
+     * Se a ativa falhar, para aí: a outra IA não é chamada.
      */
     private fun askAi(prompt: String, explicit: Boolean, original: String) {
-        if (!NexaAiStore.hasKey(this)) {
+        val provider = NexaAiStore.activeProvider(this)
+        if (!NexaAiStore.hasKey(this, provider)) {
             registerUnknown(original)
             respond(
-                "A IA ainda não tem chave. Crie a sua grátis em " +
-                    "aistudio.google.com/apikey e cole na aba " +
-                    "Acessibilidade, seção IA. Guardei a frase nas não entendidas."
+                "A IA ativa (${provider.label}) ainda não tem chave. " +
+                    "Cole a chave dela na aba Acessibilidade, seção IA. " +
+                    "Guardei a frase nas não entendidas."
             )
             return
         }
@@ -5437,7 +5758,7 @@ open class MainActivity : AppCompatActivity() {
             )
             return
         }
-        respond("Pensando com a IA…", record = false)
+        respond("Pensando com a IA (${provider.label})…", record = false)
         val commandPhrases = NexaCommandLibrary.categories
             .flatMap { it.subcategories }
             .flatMap { it.commands }
@@ -5452,8 +5773,8 @@ open class MainActivity : AppCompatActivity() {
         }
         val recent = history.take(4).reversed()
         Thread {
-            val result = NexaGeminiClient.ask(
-                this, prompt, commandPhrases, memorySummary, recent
+            val result = NexaAiClient.ask(
+                this, provider, prompt, commandPhrases, memorySummary, recent
             )
             runOnUiThread {
                 renderAiStatus()
@@ -7495,7 +7816,7 @@ open class MainActivity : AppCompatActivity() {
     private fun automationFailed(message: String, original: String) {
         val canAskAi = NexaAiLogic.shouldCall(
             enabled = NexaAiStore.isEnabled(this),
-            hasKey = NexaAiStore.hasKey(this),
+            hasKey = NexaAiStore.hasKey(this, NexaAiStore.activeProvider(this)),
             parserUnderstood = false,
             explicit = false
         ) && !NexaAiLogic.looksSensitive(original) &&

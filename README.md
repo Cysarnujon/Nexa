@@ -179,8 +179,6 @@ Arquivos na raiz do repositório:
 | Arquivo | O que é |
 | --- | --- |
 | `MainActivity.kt` | Tela completa + motor compartilhado: voz, executor de comandos, TV |
-| `NexaUi.kt` | Tema e componentes visuais compartilhados: cores, botões, cards, chips e navegação |
-| `NexaHomeUi.kt` | Construcción da home: microfone, resposta, campo de comando e atalhos |
 | `NexaStripActivity.kt` | Faixa inferior que flutua sobre o app atual ao acordar externo |
 | `CommandParser.kt` | Interpreta a frase em pt-BR e vira um comando |
 | `NexaCommandLibrary.kt` | Catálogo da biblioteca de comandos (menu lateral) |
@@ -346,34 +344,48 @@ Nexa avisa e sugere aumentar/diminuir.
 Nada sai do aparelho além do reconhecimento de voz do próprio Android
 (que pode usar a nuvem do Google, conforme o aparelho), das buscas que
 você pedir e — só se você colar sua chave e ligar — da frase que as
-regras não entenderem, enviada ao Gemini (ver abaixo). Sem conta do
+regras não entenderem, enviada à IA ativa que você escolher
+(Gemini ou NVIDIA; ver abaixo). Sem conta do
 Nexa, sem servidor do Nexa, sem telemetria.
 
-## IA como reserva (Gemini, chave sua)
+## IA como reserva (Gemini ou NVIDIA, chave sua)
 
 A base continua regra local, rápida e offline. A IA é opcional,
 desligada até você colar sua chave, e só entra quando o Nexa não
 entende a frase — ou quando você força com “pergunta pra IA …” /
-“Nexa, pensa …”. Se a IA reconhecer um comando, ele executa pelo
-caminho normal; se for pergunta, ela responde curto em voz.
+“Nexa, pensa …”. **Uma IA funciona por vez**: na seção IA você
+escolhe a ativa (Gemini ou NVIDIA) e só ela responde; se ela
+falhar ou bater o limite, a outra **não** entra sozinha — você
+troca no seletor quando quiser. Se a IA reconhecer um comando, ele
+executa pelo caminho normal; se for pergunta, ela responde curto
+em voz.
 
 Como criar a chave de graça:
 
-1. Abra **aistudio.google.com/apikey** no navegador e entre com sua
-   conta Google.
-2. Toque em **Create API key** e copie a chave.
-3. No Nexa: aba **Acessibilidade** → seção **IA (Gemini)** → cole a
-   chave → **Salvar chave** → **Testar chave**.
+- **Gemini:** abra **aistudio.google.com/apikey**, entre com sua
+  conta Google, toque em **Create API key** e copie.
+- **NVIDIA:** abra **build.nvidia.com**, crie a conta gratuita,
+  abra um modelo com endpoint gratuito e gere a chave em
+  **Generate API Key**, depois copie.
 
-A chave fica só neste aparelho, criptografada (AndroidKeyStore),
-mostrada mascarada, com botão para apagar e contador de chamadas do
-dia. Nunca vai embutida no APK. Modelo: `gemini-3.5-flash-lite`
-(plano gratuito do AI Studio). Aviso honesto: no plano gratuito o
-Google pode usar o conteúdo enviado para melhorar os produtos dele;
-por isso só a frase não entendida (ou a pergunta explícita) sai do
-aparelho, com contexto mínimo, e frase com cara de senha/token/
-cartão/CPF nem é enviada. Se bater o limite gratuito (erro 429), o
-Nexa avisa e as regras locais continuam funcionando.
+No Nexa: aba **Acessibilidade** → seção **IA** → toque em
+**Gemini** ou **NVIDIA** (a ativa fica marcada ●) → cole a chave
+dela → **Salvar chave** → **Testar chave**. Salvar a chave de um
+provedor já deixa ele como ativo; para trocar depois, é só tocar
+no outro nome no seletor.
+
+As chaves ficam só neste aparelho, criptografadas
+(AndroidKeyStore), mostradas mascaradas, com botão para apagar a
+da ativa e contador de chamadas do dia da ativa. Nunca vão
+embutidas no APK. Modelos: `gemini-3.5-flash-lite` (plano
+gratuito do AI Studio) e `nvidia/nemotron-3.5-lightning-30b-a3b`
+(endpoint gratuito da NVIDIA). Aviso honesto: nos planos
+gratuitos Google e NVIDIA podem usar o conteúdo enviado para
+melhorar os produtos deles; por isso só a frase não entendida (ou
+a pergunta explícita) sai do aparelho, com contexto mínimo, e
+frase com cara de senha/token/cartão/CPF nem é enviada. Se bater
+o limite gratuito (erro 429), o Nexa avisa e as regras locais
+continuam funcionando.
 
 
 ## Autonomia nos seus apps (mapeamento, sem IA)
@@ -382,7 +394,7 @@ Com a acessibilidade ligada, o Nexa executa tarefas **dentro** do
 Google Agenda, do Relógio, do Google Keep e do YouTube, tocando nos
 botões pelo nome (nunca por posição fixa na tela) e usando os
 caminhos oficiais do Android quando existem. Nada disso depende do
-Gemini: a IA continua sendo só reserva para frase não entendida (e,
+IA: ela continua sendo só reserva para frase não entendida (e,
 se um caminho mapeado falhar com a chave ligada, ele pede uma
 sugestão uma única vez).
 
