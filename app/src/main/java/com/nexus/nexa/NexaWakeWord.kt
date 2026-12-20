@@ -509,11 +509,11 @@ object NexaWakeWordStore {
     }
 
     // ---------------------------------------------------- guarda do TTS
-    // NexaSpeechOutput não expõe estado de fala (só speak/stop), então a
+    // NexaTtsManager não expõe estado de fala (só speak/stop), então a
     // guarda é um carimbo de tempo nas prefs: o integrador chama
     // markTtsSpeaking ao falar, e a escuta pausa/ignora detecção até lá,
     // para o Nexa não acordar com a própria voz. Se um dia
-    // NexaSpeechOutput ganhar um isSpeaking real, trocar a leitura aqui.
+    // NexaTtsManager ganhar um isSpeaking real, trocar a leitura aqui.
 
     /** Marca "TTS falando pelos próximos [durationMs]" (estimativa). */
     fun markTtsSpeaking(context: Context, durationMs: Long) {
