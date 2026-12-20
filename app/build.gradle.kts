@@ -37,34 +37,9 @@ android {
         jvmTarget = "17"
     }
 
-    sourceSets {
-        main {
-            // sherpa-onnx (detetor de palavra-chave local, offline): o classes.jar
-            // é injetado pelo CI/workflow em app/libs/ e os .so em jniLibs/.
-            java {
-                srcDirs("src/main/java")
-            }
-            jniLibs.srcDirs("src/main/jniLibs")
-            assets.srcDirs("src/main/assets")
-            resources.srcDirs("src/main/resources")
-        }
-    }
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1,LICENSE}"
-        }
-    }
-
-    testOptions {
-        unitTests {
-            includeNonTestedClasses = false
-        }
-        unitTests.all {
-            testLogging {
-                events("failed", "passed", "skipped")
-                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-            }
         }
     }
 }
