@@ -135,8 +135,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         internal val COLOR_LISTENING = Color.parseColor("#F59E0B")
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private lateinit var prefs: SharedPreferences
+    override val mainHandler = Handler(Looper.getMainLooper())
+    override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
 
     // ---- views -------------------------------------------------------------
     protected lateinit var micButton: Button
@@ -192,38 +192,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     private val unknownPhrases = mutableListOf<String>()
 
     // ---- TV ----------------------------------------------------------------
-    private val tvController = NexaTvController(object : TvControllerCallbacks {
-        override val context: Context = this@MainActivity
-        override val packageName: String = this@MainActivity.packageName
-        override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
-        override val mainHandler: Handler = mainHandler
-
-        override fun respond(text: String, record: Boolean, speakText: String?, heard: String?) {
-            this@MainActivity.respond(text, record, speakText, heard)
-        }
-
-        override fun showHeardText(text: String) {
-            this@MainActivity.showHeardText(text)
-        }
-
-        override fun renderTvStatus() {
-            this@MainActivity.renderTvStatus()
-        }
-
-        override fun renderDiscovered() {
-            this@MainActivity.renderDiscovered()
-        }
-
-        override fun onTvPaired(pairedHost: String, pairedName: String) {}
-
-        override fun onTvConnected() {}
-
-        override fun onTvError(message: String) {}
-
-        override fun onTvPairingCodeRequested() {}
-
-        override fun onTvForgotten() {}
-    })
+    private val tvController = NexaTvController(this)
 
     // ---- rotinas / automação ----------------------------------------------
     private var routines = mutableListOf<NexaRoutine>()
@@ -5241,7 +5210,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         )
     }
 
-    protected open fun showHeardText(text: String) {
+    override fun showHeardText(text: String) {
         if (::heardView.isInitialized) heardView.text = text
     }
 
@@ -5354,6 +5323,11 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 renderHistory()
             }
         }
+    }
+
+    // Implementa TvControllerCallbacks.respond (delega para o respond privado acima).
+    override fun respond(text: String, record: Boolean, speakText: String?, heard: String?) {
+        this.respond(text, speakText = speakText, record = record, heard = heard)
     }
 
     /** Gancho da faixa: mostrar resposta curta e agendar o sumiço. */
@@ -8125,23 +8099,44 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         tvDiscovery?.start()
     }
 
-    private fun renderDiscovered() {
+    override fun renderDiscovered() {
         discoveredContainer.removeAllViews()
-        for ((host, name) in discoveredTvs) {
-            val isPairedHere = isTvPaired() && pairedTvHost() == host
+        for ((host, name) in tvController.discoveredTvs()) {
+            val isPairedHere = tvController.isTvPaired() && tvController.pairedTvHost() == host
             discoveredContainer.addView(actionButton(
                 "📺 $name ($host)" + if (isPairedHere) " — já pareada, toque para conectar" else " — toque para parear"
             ).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setOnClickListener {
                     manualIpInput.setText(host)
-                    if (isPairedHere) connectTv() else startPairing(host, name)
+                    if (isPairedHere) tvController.connectTv() else tvController.startPairing(host, name)
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) })
+            ).apply { bottomMargin = dp(8) }))
         }
+    }
+
+    // Implementação de TvControllerCallbacks
+    override fun onTvPaired(pairedHost: String, pairedName: String) {
+        // Notificação de TV pareada - pode ser sobrescrito por subclasses
+    }
+
+    override fun onTvConnected() {
+        // Notificação de TV conectada
+    }
+
+    override fun onTvError(message: String) {
+        // Notificação de erro de TV
+    }
+
+    override fun onTvPairingCodeRequested() {
+        // Notificação de código de pareamento
+    }
+
+    override fun onTvForgotten() {
+        // Notificação de TV esquecida
     }
 
     private fun startPairing(host: String, name: String) {
@@ -8226,35 +8221,35 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     }
 
     /** Só desenha o estado — nunca dispara conexão (guarda anti-loop). */
-    private fun renderTvStatus() {
+    override fun renderTvStatus() {
         if (!::tvStatusView.isInitialized) return
-        val name = pairedTvName()
-        val host = pairedTvHost()
+        val name = tvController.pairedTvName()
+        val host = tvController.pairedTvHost()
         val base = when {
-            tvClient.isConnected -> {
+            tvController.isTvConnected() -> {
                 val extras = mutableListOf<String>()
-                tvClient.isPoweredOn?.let { extras.add(if (it) "ligada" else "desligada") }
-                tvClient.volume?.let {
+                tvController.tvClient()?.isPoweredOn?.let { extras.add(if (it) "ligada" else "desligada") }
+                tvController.tvClient()?.volume?.let {
                     extras.add("volume ${it.level}/${it.max}" + if (it.muted) " (mudo)" else "")
                 }
                 "Conectada: ${name ?: "TV"} ($host)" +
                     if (extras.isEmpty()) "" else " — " + extras.joinToString(", ")
             }
-            tvState == TvConnectionState.PAIRING -> "Pareando…"
-            tvState == TvConnectionState.AWAITING_CODE -> "Aguardando o código da TV…"
-            tvConnecting || tvState == TvConnectionState.CONNECTING ->
+            tvController.tvState() == TvConnectionState.PAIRING -> "Pareando…"
+            tvController.tvState() == TvConnectionState.AWAITING_CODE -> "Aguardando o código da TV…"
+            tvController.isTvConnecting() || tvController.tvState() == TvConnectionState.CONNECTING ->
                 "Conectando em ${name ?: "TV"} ($host)…"
-            isTvPaired() -> "Pareada: ${name ?: "TV"} ($host) — desconectada no momento."
+            tvController.isTvPaired() -> "Pareada: ${name ?: "TV"} ($host) — desconectada no momento."
             else -> "Nenhuma TV pareada. Busque na rede ou digite o IP para parear."
         }
-        tvStatusView.text = if (tvStatusMessage.isNullOrBlank()) {
+        tvStatusView.text = if (tvController.tvStatusMessage().isNullOrBlank()) {
             base
         } else {
-            "$base\n${tvStatusMessage}"
+            "$base\n${tvController.tvStatusMessage()}"
         }
         tvConnectButton.visibility =
-            if (isTvPaired() && !tvClient.isConnected && !tvConnecting) View.VISIBLE else View.GONE
-        forgetTvButton.visibility = if (isTvPaired()) View.VISIBLE else View.GONE
+            if (tvController.isTvPaired() && !tvController.isTvConnected() && !tvController.isTvConnecting()) View.VISIBLE else View.GONE
+        forgetTvButton.visibility = if (tvController.isTvPaired()) View.VISIBLE else View.GONE
     }
 
     // ========================================================================

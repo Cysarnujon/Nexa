@@ -145,6 +145,9 @@ class NexaTvController(private val callbacks: TvControllerCallbacks) {
     private var pendingTvHeard: String = ""
     private var pendingTvToken = 0
 
+    /** Retorna o cliente de TV subjacente (para acesso direto a propriedades como isPoweredOn, volume). */
+    fun tvClient(): TvRemoteClient = tvClient
+
     // ========================================================================
     // API pública
     // ========================================================================
