@@ -145,7 +145,7 @@ class NexaStripActivity : MainActivity() {
             text = "🎤",
             description = "Microfone do Nexa",
             onClick = {
-                if (listening) {
+                if (nexaSpeechRecognizer?.isListening() == true) {
                     stopListening()
                 } else {
                     retryListening()
@@ -253,7 +253,7 @@ class NexaStripActivity : MainActivity() {
     override fun showHeardText(text: String) {
         super.showHeardText(text)
         // Falando/ouvindo de novo: não some no meio.
-        if (listening) cancelAutoFinish()
+        if (nexaSpeechRecognizer?.isListening() == true) cancelAutoFinish()
     }
 
     /**
@@ -411,7 +411,7 @@ class NexaStripActivity : MainActivity() {
         finished = true
         cancelAutoFinish()
         stopPulse()
-        if (listening) stopListening()
+        if (nexaSpeechRecognizer?.isListening() == true) stopListening()
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)

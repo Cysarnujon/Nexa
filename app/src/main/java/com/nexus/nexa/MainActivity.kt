@@ -76,7 +76,7 @@ import java.util.Locale
  * pareamento da TV, histórico e biblioteca; acordar externo (botão
  * flutuante, segurar volume, widget e tile) abre só a faixa.
  */
-open class MainActivity : AppCompatActivity() {
+open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
 
     /** true somente na faixa inferior; muda UI e fechamento automático. */
     protected open val stripMode: Boolean = false
@@ -183,8 +183,7 @@ open class MainActivity : AppCompatActivity() {
     private var schedulesContainer: LinearLayout? = null
 
     // ---- voz ---------------------------------------------------------------
-    private var speechRecognizer: SpeechRecognizer? = null
-    protected var listening = false
+    protected var nexaSpeechRecognizer: NexaSpeechRecognizer? = null
     private var pendingListenAfterPermission = false
 
     // ---- conversa ----------------------------------------------------------
@@ -373,8 +372,8 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        nexaSpeechRecognizer?.destroy()
+        nexaSpeechRecognizer = null
         // TTS é compartilhado (NexaTtsManager): a faixa pode sumir
         // enquanto a resposta ainda está sendo falada.
         tvDiscovery?.stop()
@@ -762,7 +761,7 @@ open class MainActivity : AppCompatActivity() {
             }
             contentDescription = "Falar com o Nexa"
             setOnClickListener {
-                if (listening) stopListening() else startListening()
+                if (nexaSpeechRecognizer?.isListening() == true) stopListening() else startListening()
             }
         }
         ring.addView(
@@ -835,7 +834,7 @@ open class MainActivity : AppCompatActivity() {
         )
         typedRow.addView(
             iconButton("🎤", "Falar") {
-                if (listening) stopListening() else startListening()
+                if (nexaSpeechRecognizer?.isListening() == true) stopListening() else startListening()
             }.apply { background = null },
             LinearLayout.LayoutParams(dp(44), dp(44))
         )
@@ -5153,93 +5152,97 @@ open class MainActivity : AppCompatActivity() {
     protected fun speak(text: String) = NexaTtsManager.speak(text)
 
     private fun initSpeechRecognizer() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = null
-            return
-        }
-        // Direto no reconhecedor do sistema (nunca o do próprio
-        // Nexa): se o Nexa for o serviço de reconhecimento padrão,
-        // criar sem componente apontaria para ele mesmo, em laço.
-        val systemRecognizer = NexaAssistant.systemRecognitionComponent(this)
-        speechRecognizer = (
-            if (systemRecognizer != null) {
-                SpeechRecognizer.createSpeechRecognizer(this, systemRecognizer)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(this)
-            }
-            ).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    setListeningUi(true)
-                    showHeardText("Ouvindo… pode falar.")
-                }
-
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-
-                override fun onError(error: Int) {
-                    setListeningUi(false)
-                    val message = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "Não entendi nada. Toque no microfone e tente de novo."
-                        SpeechRecognizer.ERROR_AUDIO ->
-                            "Problema com o microfone. Verifique se outro app não está usando."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                            "Preciso da permissão do microfone para ouvir você."
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Sem conexão para reconhecer a voz. Verifique a internet."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                            "O reconhecimento de voz está ocupado. Tente de novo em instantes."
-                        SpeechRecognizer.ERROR_CLIENT ->
-                            "Reconhecimento cancelado."
-                        else -> "Não consegui ouvir (erro $error). Tente de novo."
-                    }
-                    // Cancelamento pelo usuário não precisa de resposta falada.
-                    if (error == SpeechRecognizer.ERROR_CLIENT) {
-                        showHeardText(message)
-                        onSpeechCancelled()
-                    } else {
-                        respond(message, record = false)
-                        onSpeechError(message)
-                    }
-                }
-
-                override fun onResults(results: Bundle?) {
-                    setListeningUi(false)
-                    val heard = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (heard.isEmpty()) {
-                        respond("Não entendi nada. Toque no microfone e tente de novo.", record = false)
-                    } else {
-                        executeCommand(heard)
-                    }
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.trim()
-                        .orEmpty()
-                    if (partial.isNotEmpty()) showHeardText("Você disse: “$partial”")
-                }
-
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-            })
-        }
+        nexaSpeechRecognizer = NexaSpeechRecognizer.create(this, this)
     }
 
     private fun setListeningUi(isListening: Boolean) {
-        listening = isListening
         renderListeningState(isListening)
     }
+
+    protected fun hasSpeechRecognizer(): Boolean = nexaSpeechRecognizer != null
+
+    protected fun hasMicrophonePermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    protected open fun startListening() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingListenAfterPermission = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
+            return
+        }
+        val recognizer = nexaSpeechRecognizer
+        if (recognizer == null || !recognizer.isAvailable()) {
+            val message = "Este aparelho não tem reconhecimento de voz disponível." +
+                if (stripMode) " Abra o Nexa para digitar o comando."
+                else " Você pode digitar o comando no campo abaixo."
+            respond(message, record = false)
+            onSpeechError(message)
+            return
+        }
+        NexaTtsManager.stop()
+        if (!recognizer.startListening()) {
+            val message = "Não consegui iniciar o microfone."
+            respond(message, record = false)
+            onSpeechError(message)
+        } else {
+            setListeningUi(true)
+        }
+    }
+
+    protected fun stopListening() {
+        nexaSpeechRecognizer?.stopListening()
+    }
+
+    // ========================================================================
+    // Implementação de SpeechRecognitionListener (delegado para a UI)
+    // ========================================================================
+
+    override fun onReadyForSpeech() {
+        setListeningUi(true)
+        showHeardText("Ouvindo… pode falar.")
+    }
+
+    override fun onBeginningOfSpeech() = Unit
+
+    override fun onRmsChanged(rmsdB: Float) = Unit
+
+    override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+    override fun onEndOfSpeech() = Unit
+
+    override fun onError(error: Int, message: String) {
+        setListeningUi(false)
+        // Cancelamento pelo usuário não precisa de resposta falada.
+        if (error == android.speech.SpeechRecognizer.ERROR_CLIENT) {
+            showHeardText(message)
+            onSpeechCancelled()
+        } else {
+            respond(message, record = false)
+            onSpeechError(message)
+        }
+    }
+
+    override fun onResults(heard: String) {
+        setListeningUi(false)
+        if (heard.isEmpty()) {
+            respond("Não entendi nada. Toque no microfone e tente de novo.", record = false)
+        } else {
+            executeCommand(heard)
+        }
+    }
+
+    override fun onPartialResults(partial: String) {
+        if (partial.isNotEmpty()) showHeardText("Você disse: “$partial”")
+    }
+
+    override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+    // ========================================================================
+    // Ganchos de UI (podem ser sobrescritos por subclasses/faixa)
+    // ========================================================================
 
     /** Gancho de UI: tela completa troca o botão grande; faixa pulsa. */
     protected open fun renderListeningState(isListening: Boolean) {
@@ -5257,56 +5260,6 @@ open class MainActivity : AppCompatActivity() {
     protected open fun onSpeechError(message: String) = Unit
     protected open fun onSpeechCancelled() = Unit
     protected open fun onMicrophonePermissionDenied() = Unit
-
-    protected fun hasSpeechRecognizer(): Boolean = speechRecognizer != null
-    protected fun hasMicrophonePermission(): Boolean =
-        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-
-    protected open fun startListening() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingListenAfterPermission = true
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
-            return
-        }
-        val recognizer = speechRecognizer
-        if (recognizer == null) {
-            val message = "Este aparelho não tem reconhecimento de voz disponível." +
-                if (stripMode) " Abra o Nexa para digitar o comando."
-                else " Você pode digitar o comando no campo abaixo."
-            respond(message, record = false)
-            onSpeechError(message)
-            return
-        }
-        NexaTtsManager.stop()
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-        }
-        try {
-            recognizer.startListening(intent)
-            setListeningUi(true)
-        } catch (e: Exception) {
-            setListeningUi(false)
-            val message = "Não consegui iniciar o microfone: ${e.message}"
-            respond(message, record = false)
-            onSpeechError(message)
-        }
-    }
-
-    protected fun stopListening() {
-        speechRecognizer?.stopListening()
-        setListeningUi(false)
-    }
 
     override fun onRequestPermissionsResult(
         requestCode: Int,
