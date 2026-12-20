@@ -138,7 +138,6 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     override val mainHandler = Handler(Looper.getMainLooper())
     override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
     override val context: Context = this
-    override val packageName: String = this@MainActivity.packageName
 
     // ---- views -------------------------------------------------------------
     protected lateinit var micButton: Button
@@ -194,7 +193,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     private val unknownPhrases = mutableListOf<String>()
 
     // ---- TV ----------------------------------------------------------------
-    private val tvController = NexaTvController(this)
+    private val tvController = NexaTvController(this, packageName)
 
     // ---- rotinas / automação ----------------------------------------------
     private var routines = mutableListOf<NexaRoutine>()

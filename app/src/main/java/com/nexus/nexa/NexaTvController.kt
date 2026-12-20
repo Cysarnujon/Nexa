@@ -19,9 +19,6 @@ interface TvControllerCallbacks {
     /** Contexto do aplicativo (para SharedPreferences). */
     val context: Context
 
-    /** Nome do pacote do aplicativo. */
-    val packageName: String
-
     /** SharedPreferences do Nexa. */
     val prefs: SharedPreferences
 
@@ -70,7 +67,10 @@ interface TvControllerCallbacks {
  * Não depende de Activity: recebe [TvControllerCallbacks] para operações
  * de UI, prefs e rede.
  */
-class NexaTvController(private val callbacks: TvControllerCallbacks) {
+class NexaTvController(
+    private val callbacks: TvControllerCallbacks,
+    private val packageName: String
+) {
 
     // ========================================================================
     // Constantes
