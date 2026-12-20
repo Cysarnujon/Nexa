@@ -375,7 +375,7 @@ open class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacksAndMessages(null)
         speechRecognizer?.destroy()
         speechRecognizer = null
-        // TTS é compartilhado (NexaSpeechOutput): a faixa pode sumir
+        // TTS é compartilhado (NexaTtsManager): a faixa pode sumir
         // enquanto a resposta ainda está sendo falada.
         tvDiscovery?.stop()
         tvDiscovery = null
@@ -5148,9 +5148,9 @@ open class MainActivity : AppCompatActivity() {
     // Voz: ouvir (SpeechRecognizer) e falar (TTS)
     // ========================================================================
 
-    private fun initTextToSpeech() = NexaSpeechOutput.init(this)
+    private fun initTextToSpeech() = NexaTtsManager.init(this)
 
-    protected fun speak(text: String) = NexaSpeechOutput.speak(text)
+    protected fun speak(text: String) = NexaTtsManager.speak(text)
 
     private fun initSpeechRecognizer() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -5280,7 +5280,7 @@ open class MainActivity : AppCompatActivity() {
             onSpeechError(message)
             return
         }
-        NexaSpeechOutput.stop()
+        NexaTtsManager.stop()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -5861,7 +5861,7 @@ open class MainActivity : AppCompatActivity() {
                         // Silencia a voz ("Procurando…") antes do play: o TTS
                         // rouba o foco de áudio e pausaria a música. O
                         // "Tocando…" confirmado vem pelo callback, sem voz.
-                        NexaSpeechOutput.stop()
+                        NexaTtsManager.stop()
                         val result = NexaMusicPlayer.playQueue(this, tracks, 0)
                         respond(
                             result,
@@ -6153,8 +6153,8 @@ open class MainActivity : AppCompatActivity() {
 
     private fun voiceControl(action: String) {
         when (action) {
-            "slower" -> respond(NexaSpeechOutput.adjustRate(this, -0.15f))
-            "faster" -> respond(NexaSpeechOutput.adjustRate(this, 0.15f))
+            "slower" -> respond(NexaTtsManager.adjustRate(this, -0.15f))
+            "faster" -> respond(NexaTtsManager.adjustRate(this, 0.15f))
             "repeat" -> {
                 if (lastResponseText.isBlank()) {
                     respond("Ainda não disse nada para repetir.")
@@ -6163,7 +6163,7 @@ open class MainActivity : AppCompatActivity() {
                 }
             }
             "text_only" -> {
-                NexaSpeechOutput.setVoiceEnabled(this, false)
+                NexaTtsManager.setVoiceEnabled(this, false)
                 respond(
                     "Pronto, respondo só por texto. Diga “responda por voz” " +
                         "para eu voltar a falar.",
@@ -6171,10 +6171,10 @@ open class MainActivity : AppCompatActivity() {
                 )
             }
             "voice_on" -> {
-                NexaSpeechOutput.setVoiceEnabled(this, true)
+                NexaTtsManager.setVoiceEnabled(this, true)
                 respond("Voltei a responder por voz.")
             }
-            "change_voice" -> respond(NexaSpeechOutput.cycleVoice(this))
+            "change_voice" -> respond(NexaTtsManager.cycleVoice(this))
             else -> respond("Não conheço esse ajuste de voz.")
         }
     }
@@ -6901,7 +6901,7 @@ open class MainActivity : AppCompatActivity() {
     private fun mediaControl(action: String) {
         // Player interno primeiro: "pausa a música"/"próxima" controlam
         // os arquivos do aparelho que o próprio Nexa está tocando.
-        if (action != "pause") NexaSpeechOutput.stop()
+        if (action != "pause") NexaTtsManager.stop()
         NexaMusicPlayer.control(this, action)?.let {
             // Não falar por cima da música que acabou de (re)começar.
             val silent = it.startsWith("Tocando") || it.startsWith("Carregando") ||
@@ -7242,8 +7242,8 @@ open class MainActivity : AppCompatActivity() {
             // A faixa sai da frente; o serviço executa e a resposta é
             // falada pelo TTS compartilhado (sobrevive ao fechamento).
             service.screenControlDelayed(command, 850L) { _, message ->
-                NexaSpeechOutput.init(this)
-                NexaSpeechOutput.speak(message)
+                NexaTtsManager.init(this)
+                NexaTtsManager.speak(message)
             }
             respond(
                 when (command.action) {
@@ -8042,7 +8042,7 @@ open class MainActivity : AppCompatActivity() {
 
     private fun youtubeMediaKey(keyCode: Int, action: String) {
         try {
-            if (action != NexaYoutube.PAUSE) NexaSpeechOutput.stop()
+            if (action != NexaYoutube.PAUSE) NexaTtsManager.stop()
             val audio = audioManager()
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
             audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
@@ -8568,125 +8568,11 @@ open class MainActivity : AppCompatActivity() {
  * Se a voz ainda estiver inicializando, guarda a última frase e fala
  * assim que ficar pronta (antes, resposta rápida podia ficar muda).
  */
-internal object NexaSpeechOutput {
-    private var tts: TextToSpeech? = null
-    private var ready = false
-    private var pending: String? = null
-    private var appContext: Context? = null
+/** Inicializa o TTS (delegado para [NexaTtsManager]). */
+private fun initTextToSpeech() = NexaTtsManager.init(this)
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences("nexa", Context.MODE_PRIVATE)
+/** Fala um texto (delegado para [NexaTtsManager]). */
+protected fun speak(text: String) = NexaTtsManager.speak(text)
 
-    @Synchronized
-    fun init(context: Context) {
-        appContext = context.applicationContext
-        if (tts != null) return
-        val appContext = context.applicationContext
-        tts = TextToSpeech(appContext) { status ->
-            synchronized(this) {
-                if (status == TextToSpeech.SUCCESS) {
-                    val result = tts?.setLanguage(Locale("pt", "BR"))
-                    ready = result != TextToSpeech.LANG_MISSING_DATA &&
-                        result != TextToSpeech.LANG_NOT_SUPPORTED
-                    if (ready) {
-                        applySettingsLocked()
-                        pending?.let { speakLocked(it) }
-                        pending = null
-                    }
-                }
-            }
-        }
-    }
-
-    private fun applySettingsLocked() {
-        val context = appContext ?: return
-        val rate = prefs(context).getFloat("voz_velocidade", 1.0f)
-        tts?.setSpeechRate(rate.coerceIn(0.5f, 2.0f))
-        val voiceName = prefs(context).getString("voz_nome", null)
-        if (voiceName != null) {
-            try {
-                tts?.voices?.firstOrNull { it.name == voiceName }?.let { tts?.voice = it }
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    fun voiceEnabled(context: Context): Boolean =
-        prefs(context).getBoolean("voz_ativada", true)
-
-    @Synchronized
-    fun setVoiceEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean("voz_ativada", enabled).apply()
-        if (!enabled) {
-            pending = null
-            tts?.stop()
-        }
-    }
-
-    @Synchronized
-    fun adjustRate(context: Context, delta: Float): String {
-        val current = prefs(context).getFloat("voz_velocidade", 1.0f)
-        val next = (current + delta).coerceIn(0.5f, 2.0f)
-        prefs(context).edit().putFloat("voz_velocidade", next).apply()
-        tts?.setSpeechRate(next)
-        val label = when {
-            next <= 0.7f -> "bem devagar"
-            next < 0.95f -> "mais devagar"
-            next <= 1.1f -> "na velocidade normal"
-            next < 1.5f -> "mais rápido"
-            else -> "bem rápido"
-        }
-        return "Pronto, vou falar $label."
-    }
-
-    @Synchronized
-    fun cycleVoice(context: Context): String {
-        val engine = tts ?: return "A voz ainda está inicializando. Tente de novo em instantes."
-        val voices = try {
-            engine.voices?.filter {
-                it.locale?.language == "pt" && !it.isNetworkConnectionRequired
-            }?.sortedBy { it.name } ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
-        }
-        if (voices.size < 2) {
-            return "Este aparelho só tem uma voz em português instalada, " +
-                "então não consigo trocar. Dá para instalar outras vozes " +
-                "nas configurações de texto para fala do Android."
-        }
-        val currentName = prefs(context).getString("voz_nome", null)
-        val index = voices.indexOfFirst { it.name == currentName }
-        val next = voices[(index + 1) % voices.size]
-        try {
-            engine.voice = next
-        } catch (_: Exception) {
-            return "Não consegui trocar a voz neste aparelho."
-        }
-        prefs(context).edit().putString("voz_nome", next.name).apply()
-        return "Troquei a voz. Se não gostar, diga “mude sua voz” de novo."
-    }
-
-    @Synchronized
-    fun speak(text: String) {
-        val context = appContext
-        if (context != null && !voiceEnabled(context)) return
-        if (ready) speakLocked(text) else pending = text
-    }
-
-    private fun speakLocked(text: String) {
-        // Avisa a escuta da palavra-chave para não acordar com a própria voz.
-        appContext?.let {
-            NexaWakeWordStore.markTtsSpeaking(
-                it, (900L + text.length * 75L).coerceAtMost(20_000L)
-            )
-        }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nexa-resposta")
-    }
-
-    @Synchronized
-    fun stop() {
-        pending = null
-        tts?.stop()
-        appContext?.let { NexaWakeWordStore.clearTtsSpeaking(it) }
-    }
-}
+/** Para a fala atual (delegado para [NexaTtsManager]). */
+protected fun stopTts() = NexaTtsManager.stop()
