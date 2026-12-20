@@ -78,7 +78,7 @@ class NexaSpeechRecognizer private constructor(
 
     /** Verifica se o app tem permissão de microfone. */
     fun hasPermission(): Boolean =
-        android.content.ContextCompat.checkSelfPermission(
+        ContextCompat.checkSelfPermission(
             context,
             android.Manifest.permission.RECORD_AUDIO
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED

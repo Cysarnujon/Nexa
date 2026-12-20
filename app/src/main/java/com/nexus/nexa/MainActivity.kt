@@ -183,7 +183,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
     private var schedulesContainer: LinearLayout? = null
 
     // ---- voz ---------------------------------------------------------------
-    private var nexaSpeechRecognizer: NexaSpeechRecognizer? = null
+    protected var nexaSpeechRecognizer: NexaSpeechRecognizer? = null
     private var pendingListenAfterPermission = false
 
     // ---- conversa ----------------------------------------------------------
