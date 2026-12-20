@@ -1,6 +1,7 @@
 package com.nexus.nexa
 
 import android.content.Context
+import android.content.ContextCompat
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognitionListener

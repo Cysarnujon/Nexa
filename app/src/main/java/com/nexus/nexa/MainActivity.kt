@@ -761,7 +761,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
             }
             contentDescription = "Falar com o Nexa"
             setOnClickListener {
-                if (listening) stopListening() else startListening()
+                if (nexaSpeechRecognizer?.isListening() == true) stopListening() else startListening()
             }
         }
         ring.addView(
@@ -834,7 +834,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener {
         )
         typedRow.addView(
             iconButton("🎤", "Falar") {
-                if (listening) stopListening() else startListening()
+                if (nexaSpeechRecognizer?.isListening() == true) stopListening() else startListening()
             }.apply { background = null },
             LinearLayout.LayoutParams(dp(44), dp(44))
         )
