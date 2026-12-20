@@ -1632,8 +1632,8 @@ class NexaAccessibilityService : AccessibilityService() {
                 }
                 if (autoScrollUnchanged >= 2) {
                     stopAutoScroll()
-                    NexaSpeechOutput.init(this)
-                    NexaSpeechOutput.speak(
+                    NexaTtsManager.init(this)
+                    NexaTtsManager.speak(
                         "Cheguei ao fim da tela e parei a auto rolagem."
                     )
                 } else {
@@ -2524,48 +2524,4 @@ class NexaWakeActivity : Activity() {
  * Botões da notificação de automação: cancelar a tarefa em andamento ou
  * parar a gravação de caminho, sem precisar abrir o Nexa.
  */
-class NexaAutomationCancelReceiver : BroadcastReceiver() {
 
-    companion object {
-        const val ACTION_CANCEL = "com.nexus.nexa.CANCEL_AUTOMATION"
-        const val ACTION_STOP_RECORDING = "com.nexus.nexa.STOP_RECORDING"
-    }
-
-    override fun onReceive(context: Context, intent: Intent) {
-        val service = NexaAccessibilityService.instance() ?: return
-        when (intent.action) {
-            ACTION_CANCEL -> {
-                val stoppedScroll = service.stopAutoScroll()
-                if (service.cancelAutomation() || stoppedScroll) {
-                    NexaSpeechOutput.init(context)
-                    NexaSpeechOutput.speak(
-                        if (stoppedScroll) "Auto rolagem parada."
-                        else "Automação cancelada."
-                    )
-                }
-            }
-            ACTION_STOP_RECORDING -> {
-                val path = service.stopRecordingPath() ?: return
-                NexaSpeechOutput.init(context)
-                if (path.steps.isEmpty() || path.packageName.isBlank()) {
-                    NexaSpeechOutput.speak(
-                        "Gravação encerrada sem nenhum toque válido; " +
-                            "não guardei o caminho “${path.name}”."
-                    )
-                } else {
-                    val paths = NexaRecordedPathStore.load(context)
-                        .filter {
-                            CommandParser.normalize(it.name) !=
-                                CommandParser.normalize(path.name)
-                        } + path
-                    NexaRecordedPathStore.save(context, paths)
-                    NexaSpeechOutput.speak(
-                        "Caminho “${path.name}” guardado com " +
-                            "${path.steps.size} toques. Diga “executa o " +
-                            "caminho ${path.name}” quando quiser."
-                    )
-                }
-            }
-        }
-    }
-}
