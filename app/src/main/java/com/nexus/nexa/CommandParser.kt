@@ -183,15 +183,9 @@ object CommandParser {
      * Ex.: "Você pode LIGAR a TV?!" -> "voce pode ligar a tv";
      * "7:30" -> "7 30"; "prime-video" -> "prime video".
      * Público para reusar ao casar nome de app/contato.
+     * Delegado para [TextNormalizer.normalize].
      */
-    fun normalize(text: String): String {
-        val sb = StringBuilder(text.length)
-        for (ch in text.lowercase()) {
-            val plain = ACCENTS[ch] ?: ch
-            sb.append(if (plain.isLetterOrDigit()) plain else ' ')
-        }
-        return sb.toString().split(' ').filter { it.isNotEmpty() }.joinToString(" ")
-    }
+    fun normalize(text: String): String = TextNormalizer.normalize(text)
 
     fun parse(raw: String): NexaCommand {
         val text = stripAffixes(normalize(raw))
@@ -242,15 +236,6 @@ object CommandParser {
     }
 
     // ------------------------------------------------------------------ base
-
-    private val ACCENTS: Map<Char, Char> = buildMap {
-        for (c in "àáâãäå") put(c, 'a')
-        for (c in "èéêë") put(c, 'e')
-        for (c in "ìíîï") put(c, 'i')
-        for (c in "òóôõö") put(c, 'o')
-        for (c in "ùúûü") put(c, 'u')
-        put('ç', 'c'); put('ñ', 'n'); put('ý', 'y'); put('ÿ', 'y')
-    }
 
     /** Remove prefixos ("nexa", "por favor", "você pode", "quero que você"...) e sufixos equivalentes. */
     private fun stripAffixes(input: String): String {
