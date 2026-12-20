@@ -1632,8 +1632,8 @@ class NexaAccessibilityService : AccessibilityService() {
                 }
                 if (autoScrollUnchanged >= 2) {
                     stopAutoScroll()
-                    NexaSpeechOutput.init(this)
-                    NexaSpeechOutput.speak(
+                    NexaTtsManager.init(this)
+                    NexaTtsManager.speak(
                         "Cheguei ao fim da tela e parei a auto rolagem."
                     )
                 } else {
