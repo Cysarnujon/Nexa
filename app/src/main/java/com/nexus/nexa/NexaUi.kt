@@ -17,17 +17,17 @@ internal data class NexaNavigationBar(
 
 internal object NexaUi {
 
-    val COLOR_BG = Color.parseColor("#0B1220")
-    val COLOR_SURFACE = Color.parseColor("#131F33")
-    val COLOR_SURFACE_ALT = Color.parseColor("#1B2A41")
-    val COLOR_ACCENT = Color.parseColor("#2DD4BF")
-    val COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
-    val COLOR_TEXT = Color.parseColor("#F1F5F9")
-    val COLOR_MUTED = Color.parseColor("#94A3B8")
-    val COLOR_DANGER = Color.parseColor("#F87171")
-    val COLOR_LISTENING = Color.parseColor("#F59E0B")
-    val COLOR_ON_ACCENT = Color.parseColor("#06251F")
-    val COLOR_BORDER = Color.parseColor("#263754")
+    var COLOR_BG = Color.parseColor("#0B1220")
+    var COLOR_SURFACE = Color.parseColor("#131F33")
+    var COLOR_SURFACE_ALT = Color.parseColor("#1B2A41")
+    var COLOR_ACCENT = Color.parseColor("#2DD4BF")
+    var COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
+    var COLOR_TEXT = Color.parseColor("#F1F5F9")
+    var COLOR_MUTED = Color.parseColor("#94A3B8")
+    var COLOR_DANGER = Color.parseColor("#F87171")
+    var COLOR_LISTENING = Color.parseColor("#F59E0B")
+    var COLOR_ON_ACCENT = Color.parseColor("#06251F")
+    var COLOR_BORDER = Color.parseColor("#263754")
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()

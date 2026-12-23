@@ -19,3 +19,5 @@ gradle.zip
 # Keystore de assinatura (se houver)
 *.jks
 *.keystore
+# Fonte gerada no CI a partir do .b64 versionado (padrao dos aplicativos)
+app/src/main/assets/fonts/*.ttf

@@ -123,17 +123,27 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         private const val TV_CONNECT_WATCHDOG_MS = 25_000L
         private const val KEY_REPEAT_INTERVAL_MS = 140L
 
-        // Identidade visual Nexa.
-        internal val COLOR_BG = Color.parseColor("#0B1220")
-        internal val COLOR_SURFACE = Color.parseColor("#16233C")
-        internal val COLOR_SURFACE_ALT = Color.parseColor("#1E3050")
-        internal val COLOR_ACCENT = Color.parseColor("#2DD4BF")
-        internal val COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
-        internal val COLOR_TEXT = Color.parseColor("#E8EEF7")
-        internal val COLOR_MUTED = Color.parseColor("#9AA8BE")
-        internal val COLOR_DANGER = Color.parseColor("#F87171")
-        internal val COLOR_LISTENING = Color.parseColor("#F59E0B")
+        // Identidade visual Nexa. Sao var porque o padrao dos
+        // aplicativos (Personalizacao) troca tema preto/branco;
+        // NexaAparencia.aplicar() preenche antes de montar a tela.
+        // Sem escolha, vale o visual escuro que o Nexa ja tinha.
+        internal var COLOR_BG = Color.parseColor("#0B1220")
+        internal var COLOR_SURFACE = Color.parseColor("#16233C")
+        internal var COLOR_SURFACE_ALT = Color.parseColor("#1E3050")
+        internal var COLOR_ACCENT = Color.parseColor("#2DD4BF")
+        internal var COLOR_ACCENT_DARK = Color.parseColor("#0F766E")
+        internal var COLOR_ON_ACCENT = Color.parseColor("#06251F")
+        internal var COLOR_TEXT = Color.parseColor("#E8EEF7")
+        internal var COLOR_MUTED = Color.parseColor("#9AA8BE")
+        internal var COLOR_DANGER = Color.parseColor("#F87171")
+        internal var COLOR_LISTENING = Color.parseColor("#F59E0B")
     }
+
+    // Backup do padrao dos aplicativos: escolher arquivo pelo sistema.
+    private var exportarBackupLauncher:
+        androidx.activity.result.ActivityResultLauncher<String>? = null
+    private var importarBackupLauncher:
+        androidx.activity.result.ActivityResultLauncher<Array<String>>? = null
 
     override val mainHandler = Handler(Looper.getMainLooper())
     override val prefs: SharedPreferences = getSharedPreferences("nexa", Context.MODE_PRIVATE)
@@ -242,6 +252,10 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Padrao dos aplicativos: tema/fonte escolhidos valem ja na
+        // montagem da tela (sem escolha, visual atual intocado).
+        NexaAparencia.aplicar(this)
+        registrarSeletoresBackup()
         loadUnknownPhrases()
         routines = NexaRoutineStore.loadRoutines(this)
         schedules = NexaRoutineStore.loadSchedules(this)
@@ -250,7 +264,9 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         // concedida e agendamentos criados antes de um reinício.
         NexaRoutineScheduler.scheduleAll(this)
         loadOrGenerateIdentity()
-        setContentView(buildUi())
+        val uiPadrao = buildUi()
+        NexaAparencia.aplicarFonteNaArvore(uiPadrao)
+        setContentView(uiPadrao)
         // Música: "Tocando…" confirmado aparece na tela SEM voz (falar por
         // cima roubaria o foco de áudio e pausaria a música); só erro fala.
         NexaMusicPlayer.onPlaybackEvent = { text, speak ->
@@ -272,6 +288,66 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         handleActionExtra(intent)
         handleWakeCommandExtra(intent)
         handleListenExtra(intent)
+    }
+
+    /** Seletores de arquivo do backup (exportar/importar JSON). */
+    private fun registrarSeletoresBackup() {
+        exportarBackupLauncher = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts
+                .CreateDocument("application/json")
+        ) { uri ->
+            if (uri == null) return@registerForActivityResult
+            Thread {
+                val resultado = runCatching {
+                    val texto = NexaBackup.exportar(this)
+                    contentResolver.openOutputStream(uri)?.use { saida ->
+                        saida.write(texto.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("nao abriu o arquivo")
+                }
+                runOnUiThread {
+                    avisarPadrao(
+                        if (resultado.isSuccess) {
+                            "Backup exportado. Chave de IA e pareamento " +
+                                "da TV nao vao no arquivo."
+                        } else {
+                            "Nao consegui exportar: " +
+                                (resultado.exceptionOrNull()?.message ?: "erro")
+                        }
+                    )
+                }
+            }.start()
+        }
+        importarBackupLauncher = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts
+                .OpenDocument()
+        ) { uri ->
+            if (uri == null) return@registerForActivityResult
+            Thread {
+                val resultado = runCatching {
+                    val texto = contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)?.readText()
+                        ?: throw IllegalStateException("nao abriu o arquivo")
+                    NexaBackup.importar(this, texto)
+                }
+                runOnUiThread {
+                    resultado.fold(
+                        onSuccess = { importacao ->
+                            avisarPadrao(
+                                "Backup importado (${importacao.itens} itens). " +
+                                    "Reabrindo o Nexa com os dados novos."
+                            )
+                            recreate()
+                        },
+                        onFailure = { erro ->
+                            avisarPadrao(
+                                "Nao consegui importar: " +
+                                    (erro.message ?: "arquivo invalido")
+                            )
+                        }
+                    )
+                }
+            }.start()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -391,21 +467,27 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     // UI programática
     // ========================================================================
 
-    protected fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    internal fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    protected fun roundedBg(color: Int, radiusDp: Int): GradientDrawable =
+    internal fun roundedBg(color: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(color)
         }
 
-    protected fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
+    internal fun label(text: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
         TextView(this).apply {
             this.text = text
             textSize = sizeSp
             setTextColor(color)
-            if (bold) setTypeface(typeface, Typeface.BOLD)
+            // Fonte do padrao (Bricolage Grotesque quando escolhida).
+            val fontePadrao = NexaAparencia.typeface(bold)
+            if (fontePadrao != null) {
+                typeface = fontePadrao
+            } else if (bold) {
+                setTypeface(typeface, Typeface.BOLD)
+            }
         }
 
     private fun sectionTitle(text: String): TextView =
@@ -413,12 +495,13 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setPadding(0, dp(22), 0, dp(8))
         }
 
-    protected fun actionButton(text: String, accent: Boolean = false): Button =
+    internal fun actionButton(text: String, accent: Boolean = false): Button =
         Button(this).apply {
             this.text = text
             isAllCaps = false
             textSize = 15f
-            setTextColor(if (accent) Color.parseColor("#06251F") else COLOR_TEXT)
+            NexaAparencia.typeface(false)?.let { typeface = it }
+            setTextColor(if (accent) COLOR_ON_ACCENT else COLOR_TEXT)
             background = roundedBg(if (accent) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
@@ -437,7 +520,9 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     // ---- navegação (abas + menu lateral) -----------------------------------
     private var currentTab = 0 // 0 início, 1 TV, 2 acessibilidade, 3 histórico, 4 rotinas, 5 memória
     private val tabPages = mutableListOf<View>()
-    private val tabButtons = mutableListOf<TextView>()
+    private val tabButtons = mutableListOf<LinearLayout>()
+    private val tabIcons = mutableListOf<android.widget.ImageView>()
+    private val tabLabels = mutableListOf<TextView>()
     private var drawerScrim: View? = null
     private var drawerPanel: LinearLayout? = null
     private var drawerOpen = false
@@ -446,7 +531,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     private val expandedCategories = mutableSetOf("Android")
     private var installedAppsCache: List<Pair<String, String>>? = null
 
-    private fun card(): LinearLayout = LinearLayout(this).apply {
+    internal fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -457,19 +542,35 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         setPadding(dp(18), dp(16), dp(18), dp(16))
     }
 
-    private fun cardTitle(icon: String, text: String): TextView =
-        label("$icon  $text", 18f, COLOR_TEXT, bold = true).apply {
+    internal fun cardTitle(iconRes: Int, text: String): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(10))
+            addView(
+                android.widget.ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(COLOR_ACCENT)
+                    contentDescription = null
+                },
+                LinearLayout.LayoutParams(dp(24), dp(24))
+            )
+            addView(
+                label(text, 18f, COLOR_TEXT, bold = true).apply {
+                    setPadding(dp(10), 0, 0, 0)
+                }
+            )
         }
 
-    private fun iconButton(symbol: String, description: String, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = symbol
-            textSize = 21f
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT)
+    internal fun iconButton(iconRes: Int, description: String, onClick: () -> Unit): android.widget.ImageView =
+        android.widget.ImageView(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(COLOR_TEXT)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(11), dp(11), dp(11), dp(11))
             contentDescription = description
             background = roundedBg(COLOR_SURFACE, 14)
+            isClickable = true
             setOnClickListener { onClick() }
         }
 
@@ -499,6 +600,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     protected open fun buildUi(): View {
         tabPages.clear()
         tabButtons.clear()
+        tabIcons.clear()
+        tabLabels.clear()
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -512,7 +615,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setPadding(dp(16), dp(18), dp(16), dp(6))
         }
         topBar.addView(
-            iconButton("☰", "Abrir biblioteca de comandos") { openDrawer() },
+            iconButton(R.drawable.ic_menu, "Abrir biblioteca de comandos") { openDrawer() },
             LinearLayout.LayoutParams(dp(46), dp(46))
         )
         val titleColumn = LinearLayout(this).apply {
@@ -528,11 +631,11 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         topBar.addView(
-            iconButton("⚙", "Acessibilidade e notificações") { selectTab(2) },
+            iconButton(R.drawable.ic_engrenagem, "Acessibilidade e notificações") { selectTab(2) },
             LinearLayout.LayoutParams(dp(46), dp(46))
         )
         topBar.addView(
-            iconButton("🔔", "Ler notificações") { executeCommand("lê as notificações") },
+            iconButton(R.drawable.ic_sino, "Ler notificações") { executeCommand("lê as notificações") },
             LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(8) }
         )
         shell.addView(topBar)
@@ -560,23 +663,35 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setBackgroundColor(COLOR_SURFACE)
             setPadding(dp(8), dp(6), dp(8), dp(10))
         }
+        // Icones vetoriais desenhados do padrao (sem emoji).
         val tabs = listOf(
-            "⌂" to "Início",
-            "📺" to "TV",
-            "♿" to "Acessibilidade",
-            "🕘" to "Histórico",
-            "🔁" to "Rotinas",
-            "🧠" to "Memória"
+            R.drawable.ic_inicio to "Início",
+            R.drawable.ic_tv to "TV",
+            R.drawable.ic_acessibilidade to "Acessibilidade",
+            R.drawable.ic_historico to "Histórico",
+            R.drawable.ic_repetir to "Rotinas",
+            R.drawable.ic_memoria to "Memória"
         )
-        tabs.forEachIndexed { index, (icon, name) ->
-            val button = TextView(this).apply {
-                text = "$icon\n$name"
-                textSize = 12f
+        tabs.forEachIndexed { index, (iconRes, name) ->
+            val iconView = android.widget.ImageView(this).apply {
+                setImageResource(iconRes)
+                contentDescription = null
+            }
+            val nameView = label(name, 12f, COLOR_MUTED).apply {
                 gravity = Gravity.CENTER
+            }
+            val button = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
                 contentDescription = "Aba $name"
                 setPadding(0, dp(6), 0, dp(4))
+                isClickable = true
                 setOnClickListener { selectTab(index) }
+                addView(iconView, LinearLayout.LayoutParams(dp(24), dp(24)))
+                addView(nameView)
             }
+            tabIcons.add(iconView)
+            tabLabels.add(nameView)
             tabButtons.add(button)
             bottomBar.addView(
                 button,
@@ -648,7 +763,12 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             page.visibility = if (i == index) View.VISIBLE else View.GONE
         }
         tabButtons.forEachIndexed { i, button ->
-            button.setTextColor(if (i == index) COLOR_ACCENT else COLOR_MUTED)
+            tabLabels.getOrNull(i)?.setTextColor(
+                if (i == index) COLOR_ACCENT else COLOR_MUTED
+            )
+            tabIcons.getOrNull(i)?.setColorFilter(
+                if (i == index) COLOR_ACCENT else COLOR_MUTED
+            )
             button.background = if (i == index) {
                 GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
@@ -708,7 +828,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             text = "🎤\nFALAR"
             textSize = 24f
             isAllCaps = false
-            setTextColor(Color.parseColor("#06251F"))
+            setTextColor(COLOR_ON_ACCENT)
             setTypeface(typeface, Typeface.BOLD)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -788,7 +908,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         typedRow.addView(
-            iconButton("🎤", "Falar") {
+            iconButton(R.drawable.ic_microfone, "Falar") {
                 if (nexaSpeechRecognizer?.isListening() == true) stopListening() else startListening()
             }.apply { background = null },
             LinearLayout.LayoutParams(dp(44), dp(44))
@@ -797,7 +917,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             text = "➤"
             textSize = 19f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#06251F"))
+            setTextColor(COLOR_ON_ACCENT)
             contentDescription = "Enviar comando"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -848,7 +968,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setPadding(dp(20), dp(16), dp(20), dp(28))
         }
         val tvCard = card()
-        tvCard.addView(cardTitle("📺", "TV Philips / Android TV"))
+        tvCard.addView(cardTitle(R.drawable.ic_tv, "TV Philips / Android TV"))
         tvStatusView = label("", 15f, COLOR_TEXT)
         tvCard.addView(tvStatusView)
 
@@ -936,8 +1056,19 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(28))
         }
+        // Padrao dos aplicativos, ordem-base das Configuracoes:
+        // Atualizacoes, Personalizacao, blocos que o Nexa ja tinha
+        // (acessibilidade/autonomia/IA, logo abaixo), Backup, Sobre.
+        root.addView(buildAtualizacoesCard())
+        root.addView(
+            buildPersonalizacaoCard(),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        )
         val accessCard = card()
-        accessCard.addView(cardTitle("♿", "Acessibilidade e Notificações"))
+        accessCard.addView(cardTitle(R.drawable.ic_acessibilidade, "Acessibilidade e Notificações"))
         accessCard.addView(label(
             "Opcionais, ligados uma vez nas telas do Android. Acessibilidade " +
                 "libera o botão flutuante, segurar o botão de volume para " +
@@ -985,7 +1116,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
         // Autonomia por mapeamento: apps que o Nexa usa sozinho.
         accessCard.addView(label(
-            "🤖 Autonomia nos seus apps", 17f, COLOR_TEXT, bold = true
+            "Autonomia nos seus apps", 17f, COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(20), 0, dp(6)) })
         accessCard.addView(label(
             "Com a acessibilidade ligada, o Nexa executa tarefas dentro " +
@@ -1027,7 +1158,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         // (trocar nome/texto, inserir espera/digitação/condição,
         // apagar e reordenar) sem gravar de novo.
         accessCard.addView(label(
-            "🛤️ Caminhos gravados", 16f, COLOR_TEXT, bold = true
+            "Caminhos gravados", 16f, COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(16), 0, dp(4)) })
         accessCard.addView(label(
             "Toque em “Editar passos” para ajustar um caminho: trocar " +
@@ -1046,7 +1177,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         // mesma faixa já ouvindo. Quem escolhe é o Fernando na tela
         // do sistema; sem root nenhum app se impõe como padrão.
         accessCard.addView(label(
-            "🎙️ Assistente padrão do Android", 17f, COLOR_TEXT, bold = true
+            "Assistente padrão do Android", 17f, COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(20), 0, dp(6)) })
         accessCard.addView(label(
             "Se o Nexa for o app de assistência digital padrão, o " +
@@ -1074,7 +1205,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
 
         // Palavra de ativação "Nexa" (escuta contínua, desligada por padrão).
         accessCard.addView(label(
-            "🎙️ Palavra de ativação “Nexa”", 17f, COLOR_TEXT, bold = true
+            "Palavra de ativação “Nexa”", 17f, COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(20), 0, dp(6)) })
         accessCard.addView(label(
             "É o único caminho de ativação por palavra: um detector " +
@@ -1144,7 +1275,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                     if (selected) COLOR_ACCENT else COLOR_SURFACE_ALT, 12
                 )
                 button.setTextColor(
-                    if (selected) Color.parseColor("#06251F") else COLOR_TEXT
+                    if (selected) COLOR_ON_ACCENT else COLOR_TEXT
                 )
             }
         }
@@ -1254,7 +1385,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         // só ela responde. A base continua regra local; a IA só entra
         // quando o parser não entende, ou no "pergunta pra IA ...".
         accessCard.addView(label(
-            "🤖 IA — reserva quando eu não entender", 17f,
+            "IA — reserva quando eu não entender", 17f,
             COLOR_TEXT, bold = true
         ).apply { setPadding(0, dp(22), 0, dp(6)) })
         accessCard.addView(label(
@@ -1402,7 +1533,36 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
         accessCard.addView(diagnosticToggle)
         accessCard.addView(wakeDiagnosticView)
-        root.addView(accessCard)
+        root.addView(
+            accessCard,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        )
+        root.addView(
+            buildBackupCard(
+                onExportar = {
+                    exportarBackupLauncher?.launch(NexaBackup.NOME_ARQUIVO)
+                },
+                onImportar = {
+                    importarBackupLauncher?.launch(
+                        arrayOf("application/json", "text/plain", "*/*")
+                    )
+                }
+            ),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        )
+        root.addView(
+            buildSobreCard(),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        )
         return ScrollView(this).apply { addView(root) }
     }
 
@@ -1414,7 +1574,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setPadding(dp(20), dp(16), dp(20), dp(28))
         }
         val historyCard = card()
-        historyCard.addView(cardTitle("🕘", "Histórico & Sugestões"))
+        historyCard.addView(cardTitle(R.drawable.ic_historico, "Histórico & Sugestões"))
         historyContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         historyCard.addView(historyContainer)
         root.addView(historyCard)
@@ -1425,7 +1585,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        unknownCard.addView(cardTitle("💡", "Frases não entendidas"))
+        unknownCard.addView(cardTitle(R.drawable.ic_lampada, "Frases não entendidas"))
         unknownCard.addView(label(
             "Guardadas para ensinar o Nexa depois. Ficam salvas no aparelho.",
             13f, COLOR_MUTED
@@ -1449,7 +1609,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        examplesCard.addView(cardTitle("✨", "Exemplos de comandos"))
+        examplesCard.addView(cardTitle(R.drawable.ic_brilho, "Exemplos de comandos"))
         val examples = listOf(
             "liga a TV", "aumenta o volume", "abre a Netflix na TV",
             "abre o WhatsApp", "liga para Maria", "alarme para as 7 e meia",
@@ -1493,7 +1653,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
 
         val intro = card()
-        intro.addView(cardTitle("🔁", "Rotinas e modos"))
+        intro.addView(cardTitle(R.drawable.ic_repetir, "Rotinas e modos"))
         intro.addView(label(
             "Fale o nome (“modo cinema”) ou toque em Executar. Cada rotina " +
                 "roda os passos em sequência; passo que falhar não cancela os outros.",
@@ -1535,7 +1695,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        editor.addView(cardTitle("✏️", "Editor de rotina"))
+        editor.addView(cardTitle(R.drawable.ic_lapis, "Editor de rotina"))
         routineNameInput = textField("Nome da rotina (ex.: Cheguei em casa)")
         editor.addView(routineNameInput)
         routineStepsInput = textField("Passos, um comando por linha").apply {
@@ -1573,7 +1733,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        scheduleCard.addView(cardTitle("⏰", "Agendamentos"))
+        scheduleCard.addView(cardTitle(R.drawable.ic_alarme, "Agendamentos"))
         scheduleCard.addView(label(
             "A rotina roda sozinha no horário, mesmo com o app fechado, e " +
                 "volta a agendar depois de reiniciar o celular. Por voz: " +
@@ -1679,7 +1839,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        triggersCard.addView(cardTitle("⚡", "Gatilhos de automação"))
+        triggersCard.addView(cardTitle(R.drawable.ic_raio, "Gatilhos de automação"))
         triggersContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -1769,7 +1929,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        automationsCard.addView(cardTitle("🤖", "Automações (quando / se / faça)"))
+        automationsCard.addView(cardTitle(R.drawable.ic_robo, "Automações (quando / se / faça)"))
         automationsCard.addView(label(
             "Quando acontecer o gatilho, se a condição bater, executar a " +
                 "rotina ou ação. Variáveis nos passos: {hora}, {data}, " +
@@ -1868,7 +2028,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        suggestionsCard.addView(cardTitle("💡", "Sugestões"))
+        suggestionsCard.addView(cardTitle(R.drawable.ic_lampada, "Sugestões"))
         suggestionsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -1882,7 +2042,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        smartCard.addView(cardTitle("🏠", "Casa inteligente (rede local)"))
+        smartCard.addView(cardTitle(R.drawable.ic_casa, "Casa inteligente (rede local)"))
         smartCard.addView(label(
             "Aparelhos com HTTP local (lâmpada, tomada, Tasmota, Shelly, " +
                 "WLED): digite o IP, escolha um modelo e ele vira uma ação " +
@@ -1960,7 +2120,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setPadding(dp(20), dp(16), dp(20), dp(28))
         }
         val card = card()
-        card.addView(cardTitle("🧠", "Memória"))
+        card.addView(cardTitle(R.drawable.ic_memoria, "Memória"))
         card.addView(label(
             "Tudo fica só neste aparelho, nada sai daqui. Eu guardo o que " +
                 "você pede (“lembra que…”), o contexto da conversa e fatos " +
@@ -2663,7 +2823,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     private fun renderScheduleDayChips() {
         for ((day, chipView) in scheduleDayChips) {
             val selected = day in scheduleSelectedDays
-            chipView.setTextColor(if (selected) Color.parseColor("#06251F") else COLOR_TEXT)
+            chipView.setTextColor(if (selected) COLOR_ON_ACCENT else COLOR_TEXT)
             chipView.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(18).toFloat()
@@ -3151,7 +3311,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             orientation = LinearLayout.VERTICAL
             setPadding(dp(2), dp(14), dp(2), dp(8))
         }
-        root.addView(label("⚡ Ações personalizadas", 18f, COLOR_TEXT, bold = true))
+        root.addView(label("Ações personalizadas", 18f, COLOR_TEXT, bold = true))
         root.addView(label(
             "Monte a sua ação com blocos — no editor visual ou um por " +
                 "linha no texto. Tem bloco de tela de qualquer app " +
@@ -3181,7 +3341,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        editor.addView(cardTitle("✏️", "Editor de ação"))
+        editor.addView(cardTitle(R.drawable.ic_lapis, "Editor de ação"))
         actionNameInput = textField("Nome = frase de voz (ex.: hora de focar)")
         editor.addView(actionNameInput)
         actionStepsInput = textField("Passos, um bloco por linha").apply {
@@ -3270,7 +3430,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(16) }
         }
-        importCard.addView(cardTitle("📋", "Importar ação"))
+        importCard.addView(cardTitle(R.drawable.ic_prancheta, "Importar ação"))
         importCard.addView(label(
             "Cole aqui o texto exportado de uma ação (JSON) e toque em Importar.",
             13f, COLOR_MUTED
@@ -4626,11 +4786,11 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         header.addView(
-            iconButton("+", "Adicionar") { showAddSheet() },
+            iconButton(R.drawable.ic_mais, "Adicionar") { showAddSheet() },
             LinearLayout.LayoutParams(dp(42), dp(42))
         )
         header.addView(
-            iconButton("✕", "Fechar menu") { closeDrawer() },
+            iconButton(R.drawable.ic_fechar, "Fechar menu") { closeDrawer() },
             LinearLayout.LayoutParams(dp(42), dp(42)).apply { leftMargin = dp(8) }
         )
         drawer.addView(header)
@@ -4641,16 +4801,16 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14), 0, 0)
         }
-        val menuButton = actionButton("☰ Menu", accent = true).apply {
+        val menuButton = actionButton("Menu", accent = true).apply {
             setOnClickListener { showDrawerPane(pane = 0) }
         }
         toggleRow.addView(menuButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             .apply { rightMargin = dp(8) })
-        drawerLibraryButton = actionButton("📚 Biblioteca").apply {
+        drawerLibraryButton = actionButton("Biblioteca").apply {
             setOnClickListener { showDrawerPane(pane = 1) }
         }
         toggleRow.addView(drawerLibraryButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        drawerActionsButton = actionButton("⚡ Ações").apply {
+        drawerActionsButton = actionButton("Ações").apply {
             setOnClickListener { showDrawerPane(pane = 2) }
         }
         toggleRow.addView(drawerActionsButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -4688,7 +4848,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             ).apply { topMargin = dp(14) }
         )
         libraryPane.addView(label(
-            "✅ funciona  •  🔐 precisa ligar algo  •  ⏳ planejado  •  ⛔ Android não deixa direto",
+            "Funciona  •  Precisa ligar algo  •  Planejado  •  Android não deixa direto",
             11f, COLOR_MUTED
         ).apply { setPadding(0, dp(10), 0, dp(4)) })
 
@@ -4728,8 +4888,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         libraryPane?.visibility = if (pane == 1) View.VISIBLE else View.GONE
         actionsPane?.visibility = if (pane == 2) View.VISIBLE else View.GONE
         drawerHeaderTitle?.text = when (pane) {
-            1 -> "📚 Biblioteca"
-            2 -> "⚡ Ações"
+            1 -> "Biblioteca"
+            2 -> "Ações"
             else -> "Mais"
         }
         drawerHeaderSubtitle?.text = when (pane) {
@@ -4739,17 +4899,17 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
         drawerLibraryButton?.apply {
             background = roundedBg(if (pane == 1) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (pane == 1) Color.parseColor("#06251F") else COLOR_TEXT)
+            setTextColor(if (pane == 1) COLOR_ON_ACCENT else COLOR_TEXT)
         }
         drawerActionsButton?.apply {
             background = roundedBg(if (pane == 2) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (pane == 2) Color.parseColor("#06251F") else COLOR_TEXT)
+            setTextColor(if (pane == 2) COLOR_ON_ACCENT else COLOR_TEXT)
         }
         if (pane == 2) renderCustomActions()
     }
 
     /** Cartão grande arredondado estilo Alexa: ícone + nome, 2 por linha. */
-    private fun drawerCard(icon: String, name: String, onClick: () -> Unit): View =
+    private fun drawerCard(iconRes: Int, name: String, onClick: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -4763,7 +4923,14 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             contentDescription = name
             isClickable = true
             setOnClickListener { onClick() }
-            addView(label(icon, 20f, COLOR_ACCENT))
+            addView(
+                android.widget.ImageView(this@MainActivity).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(COLOR_ACCENT)
+                    contentDescription = null
+                },
+                LinearLayout.LayoutParams(dp(24), dp(24))
+            )
             addView(label(name, 14f, COLOR_TEXT, bold = true).apply {
                 setPadding(dp(10), 0, 0, 0)
             })
@@ -4792,20 +4959,20 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             setPadding(0, dp(14), 0, dp(8))
         }
 
-        val cards = listOf<Triple<String, String, () -> Unit>>(
-            Triple("🎵", "Música e mais") { drawerGoLibrary("música") },
-            Triple("💬", "Comunicação") { drawerGoLibrary("mensagem") },
-            Triple("📝", "Listas e notas") { drawerGoTab(5) },
-            Triple("🔔", "Lembretes") { drawerGoTab(4) },
-            Triple("🔁", "Rotinas") { drawerGoTab(4) },
-            Triple("⏰", "Alarmes e timers") { drawerGoLibrary("alarme") },
-            Triple("📅", "Calendário") { drawerGoLibrary("data") },
-            Triple("📚", "Biblioteca") { showDrawerPane(pane = 1) },
-            Triple("📺", "Dispositivos / TV") { drawerGoTab(1) },
-            Triple("⚡", "Ações") { showDrawerPane(pane = 2) },
-            Triple("🧠", "Memória") { drawerGoTab(5) },
-            Triple("🤖", "IA") { drawerGoTab(2) },
-            Triple("🎙️", "Assistente padrão") { drawerGoTab(2) }
+        val cards = listOf<Triple<Int, String, () -> Unit>>(
+            Triple(R.drawable.ic_musica, "Música e mais") { drawerGoLibrary("música") },
+            Triple(R.drawable.ic_conversa, "Comunicação") { drawerGoLibrary("mensagem") },
+            Triple(R.drawable.ic_lista, "Listas e notas") { drawerGoTab(5) },
+            Triple(R.drawable.ic_sino, "Lembretes") { drawerGoTab(4) },
+            Triple(R.drawable.ic_repetir, "Rotinas") { drawerGoTab(4) },
+            Triple(R.drawable.ic_alarme, "Alarmes e timers") { drawerGoLibrary("alarme") },
+            Triple(R.drawable.ic_calendario, "Calendário") { drawerGoLibrary("data") },
+            Triple(R.drawable.ic_livro, "Biblioteca") { showDrawerPane(pane = 1) },
+            Triple(R.drawable.ic_tv, "Dispositivos / TV") { drawerGoTab(1) },
+            Triple(R.drawable.ic_raio, "Ações") { showDrawerPane(pane = 2) },
+            Triple(R.drawable.ic_memoria, "Memória") { drawerGoTab(5) },
+            Triple(R.drawable.ic_robo, "IA") { drawerGoTab(2) },
+            Triple(R.drawable.ic_microfone, "Assistente padrão") { drawerGoTab(2) }
         )
         cards.chunked(2).forEach { rowCards ->
             val row = LinearLayout(this).apply {
@@ -4826,7 +4993,7 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         }
 
         // Favoritos: comandos rápidos, um toque executa.
-        content.addView(label("⭐ Favoritos", 16f, COLOR_TEXT, bold = true).apply {
+        content.addView(label("Favoritos", 16f, COLOR_TEXT, bold = true).apply {
             setPadding(0, dp(20), 0, dp(8))
         })
         val favorites = listOf("liga a TV", "toca música", "modo cinema", "que horas são")
@@ -4851,10 +5018,10 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
         content.addView(favScroll)
 
         // Lista simples embaixo, como na Alexa.
-        val listItems = listOf<Triple<String, String, () -> Unit>>(
-            Triple("⚙️", "Configurações") { drawerGoTab(2) },
-            Triple("🕘", "Histórico / Bate-papos") { drawerGoTab(3) },
-            Triple("🔒", "Privacidade / Memória") { drawerGoTab(5) }
+        val listItems = listOf<Triple<Int, String, () -> Unit>>(
+            Triple(R.drawable.ic_engrenagem, "Configurações") { drawerGoTab(2) },
+            Triple(R.drawable.ic_historico, "Histórico / Bate-papos") { drawerGoTab(3) },
+            Triple(R.drawable.ic_cadeado, "Privacidade / Memória") { drawerGoTab(5) }
         )
         listItems.forEach { (icon, name, action) ->
             val item = LinearLayout(this).apply {
@@ -4865,7 +5032,14 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
                 isClickable = true
                 setOnClickListener { action() }
             }
-            item.addView(label(icon, 18f, COLOR_MUTED))
+            item.addView(
+                android.widget.ImageView(this@MainActivity).apply {
+                    setImageResource(icon)
+                    setColorFilter(COLOR_MUTED)
+                    contentDescription = null
+                },
+                LinearLayout.LayoutParams(dp(22), dp(22))
+            )
             item.addView(label(name, 16f, COLOR_TEXT).apply {
                 setPadding(dp(14), 0, 0, 0)
             })
@@ -4885,8 +5059,8 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
     /** Folha "Adicionar" do botão +, estilo Alexa. */
     private fun showAddSheet() {
         val items = arrayOf(
-            "🔁  Rotina", "🔔  Lembrete / agendamento", "⏰  Alarme",
-            "⚡  Ação personalizada", "📺  Dispositivo / TV", "📝  Lista / nota"
+            "Rotina", "Lembrete / agendamento", "Alarme",
+            "Ação personalizada", "Dispositivo / TV", "Lista / nota"
         )
         AlertDialog.Builder(this)
             .setTitle("Adicionar")
@@ -5579,13 +5753,13 @@ open class MainActivity : AppCompatActivity(), SpeechRecognitionListener, TvCont
             val active = provider == NexaAiProvider.GEMINI
             text = if (active) "● Gemini" else "Gemini"
             background = roundedBg(if (active) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (active) Color.parseColor("#06251F") else COLOR_TEXT)
+            setTextColor(if (active) COLOR_ON_ACCENT else COLOR_TEXT)
         }
         aiNvidiaButton?.apply {
             val active = provider == NexaAiProvider.NVIDIA
             text = if (active) "● NVIDIA" else "NVIDIA"
             background = roundedBg(if (active) COLOR_ACCENT else COLOR_SURFACE_ALT, 12)
-            setTextColor(if (active) Color.parseColor("#06251F") else COLOR_TEXT)
+            setTextColor(if (active) COLOR_ON_ACCENT else COLOR_TEXT)
         }
         aiKeyInput?.hint = "Cole aqui a chave ${provider.label}"
         val view = aiStatusView ?: return

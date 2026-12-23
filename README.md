@@ -6,6 +6,21 @@ controlar a TV Philips/Android TV pela rede Wi-Fi, abrir apps, ligar
 para contatos, marcar alarme/timer, pesquisar e dizer hora/data.
 Responde na tela e em voz (TTS em pt-BR).
 
+## Padrao dos aplicativos (v1.1.0, 2026-12-23)
+
+Base comum dos aplicativos do Fernando, sem tirar nada que o Nexa ja
+tinha: atualizar por dentro do proprio aplicativo (release do GitHub
+publicada pelo `gerar-apk.yml`), Personalizacao com fonte Bricolage
+Grotesque embutida e temas preto/branco (o visual atual continua como
+opcao e padrao), backup exportar/importar num arquivo JSON (chave de
+IA e pareamento da TV nao vao no arquivo), Configuracoes na ordem-base
+Atualizacoes, Personalizacao, blocos existentes, Backup e Sobre no
+fim, icones vetoriais desenhados sem emoji na interface, codigo do
+padrao dividido em partes (`NexaAparencia`, `NexaAtualizacao`,
+`NexaBackup`, `NexaPadraoUi`) e versao/o que mudou no Sobre.
+Assinatura fixa a partir desta versao: quem tinha a anterior precisa
+desinstalar uma vez para instalar esta por cima.
+
 ## Estado (v9 — palavra de ativação, automações e perguntas)
 
 - ✅ **Palavra de ativação “Nexa”** (aba ♿ Acessibilidade, desligada
